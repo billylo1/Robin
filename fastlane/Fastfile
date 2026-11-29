@@ -2,59 +2,6 @@
 
 require "shellwords"
 require "fileutils"
-require "openssl"
-
-# OpenSSL 3.5+/4.x defaults TLS 1.3 to X25519MLKEM768, pushing ClientHello to ~1.6 KB
-# (multi-packet > 1480 WAN MTU). Against Apple App Store Connect (17.56.x.x), fragmented
-# ClientHellos hit handshake timeouts and raise `SSL_connect ... unexpected eof while reading`,
-# which Spaceship::Client#with_retry does not rescue (Faraday::SSLError is not a ConnectionFailed).
-unless defined?(::ROBIN_FASTLANE_TLS_PATCHED)
-  ::ROBIN_FASTLANE_TLS_PATCHED = true
-
-  # 1. Keep TLS 1.3 while using classic single-packet key-exchange groups.
-  if OpenSSL::SSL::SSLContext.method_defined?(:groups=)
-    classic_tls_groups = "X25519:P-256:P-384"
-    OpenSSL::SSL::SSLContext.prepend(Module.new do
-      define_method(:initialize) do |*args|
-        super(*args)
-        self.groups = classic_tls_groups
-      end
-
-      define_method(:set_params) do |params = {}|
-        params ||= {}
-        super(params)
-        unless params.key?(:groups) || params.key?("groups")
-          self.groups = classic_tls_groups
-        end
-        self
-      end
-    end)
-  end
-
-  # 2. Retry transient TLS handshake EOF/reset errors in Spaceship (never cert verification errors).
-  begin
-    require "faraday"
-    require "spaceship"
-    Spaceship::Client.prepend(Module.new do
-      def with_retry(tries = 5, &block)
-        remaining = tries
-        begin
-          super(tries, &block)
-        rescue Faraday::SSLError, OpenSSL::SSL::SSLError => ex
-          msg = ex.message.to_s
-          transient_tls = msg.match?(/SSL_connect|unexpected eof while reading|EOFError|ECONNRESET/i) &&
-                          !msg.match?(/certificate verify failed/i)
-          raise unless transient_tls && (remaining -= 1) > 0
-          UI.important("Transient TLS handshake error (#{msg}); retrying (#{remaining} remaining)...")
-          sleep(2)
-          retry
-        end
-      end
-    end)
-  rescue LoadError
-    # Skip if Spaceship is unavailable in non-iOS contexts.
-  end
-end
 
 # Give xcodebuild -showBuildSettings more time (cold/busy machines).
 ENV["FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT"] ||= "30"
