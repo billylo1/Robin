@@ -114,6 +114,14 @@ function createMockElement(tagName, attrs = {}) {
       }
       return null;
     },
+    contains(other) {
+      let cur = other;
+      while (cur) {
+        if (cur === elem) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    },
     addEventListener() {},
     removeEventListener() {},
     clickCount: 0,
@@ -1739,6 +1747,105 @@ async function runTests() {
     const p1Header = lines.find((l) => l.startsWith("[P1]")) || "";
     assert(p0Header.includes("default_avatar") && p0Header.includes("no_bio"));
     assert(!p1Header.includes("default_avatar") && !p1Header.includes("no_bio"));
+  }
+
+  // 12. offsetTimelineBelowTabs must not accumulate padding on hidden/zero-rect top posts or scrolled feeds
+  {
+    const tabEnv = createSandbox(
+      {
+        forceFollowing: false,
+        hideForYouTab: false,
+        hidePageHeader: false,
+        preferLatest: false,
+        forYouQualityFilter: "ai",
+      },
+      "/home"
+    );
+
+    const primaryCol = createMockElement("div", { "data-testid": "primaryColumn" });
+    const headerWrap = createMockElement("div");
+    const tablist = createMockElement("div", {
+      "data-testid": "ScrollSnap-List",
+      role: "tablist",
+    });
+    tablist.setMockRect({ top: 0, bottom: 53, left: 0, right: 390, width: 390, height: 53 });
+    headerWrap.appendChild(tablist);
+
+    const timelineWrap = createMockElement("div");
+    const cell1 = createTweetCell("spam_bot", "20001", "Hidden top post");
+    const article1 = cell1.querySelector('article[data-testid="tweet"]');
+    const cell2 = createTweetCell("real_user", "20002", "Visible second post");
+    const article2 = cell2.querySelector('article[data-testid="tweet"]');
+
+    timelineWrap.appendChild(cell1);
+    timelineWrap.appendChild(cell2);
+    primaryCol.appendChild(headerWrap);
+    primaryCol.appendChild(timelineWrap);
+    tabEnv.bodyEl.appendChild(primaryCol);
+
+    // 12a. Hidden/zero-rect quality-filtered top tweet must not trigger padding
+    cell1.setAttribute("data-mt-quality-hide", "1");
+    article1.setMockRect({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 });
+    article2.setMockRect({ top: 53, bottom: 200, left: 0, right: 390, width: 390, height: 147 });
+    for (let i = 0; i < 4; i++) {
+      tabEnv.windowObj.__ROBIN_ON_SETTINGS__();
+    }
+    assert.strictEqual(
+      timelineWrap.getAttribute("data-mt-tab-pad"),
+      null,
+      "Quality-hidden zero-rect top tweet must not cause tab padding"
+    );
+    assert.strictEqual(timelineWrap.style.getPropertyValue("padding-top"), "");
+
+    // 12b. Zero-rect top tweet without quality attr (e.g. display:none ad) must not trigger padding
+    cell1.removeAttribute("data-mt-quality-hide");
+    article1.setMockRect({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 });
+    for (let i = 0; i < 3; i++) {
+      tabEnv.windowObj.__ROBIN_ON_SETTINGS__();
+    }
+    assert.strictEqual(
+      timelineWrap.getAttribute("data-mt-tab-pad"),
+      null,
+      "Zero-rect top tweet (e.g. hidden ad) must not cause tab padding"
+    );
+    assert.strictEqual(timelineWrap.style.getPropertyValue("padding-top"), "");
+
+    // 12c. Scrolled feed (scrollY > 4) must not add padding when a visible tweet is under sticky tabs
+    tabEnv.windowObj.scrollY = 400;
+    article2.setMockRect({ top: 12, bottom: 160, left: 0, right: 390, width: 390, height: 148 });
+    tabEnv.windowObj.__ROBIN_ON_SETTINGS__();
+    assert.strictEqual(
+      timelineWrap.getAttribute("data-mt-tab-pad"),
+      null,
+      "Scrolled feed must not add tab padding"
+    );
+    assert.strictEqual(timelineWrap.style.getPropertyValue("padding-top"), "");
+
+    // 12d. Legitimate overlap at scrollY = 0 pads once and caps at tr.bottom (even without mock rect move)
+    tabEnv.windowObj.scrollY = 0;
+    article2.setMockRect({ top: 0, bottom: 150, left: 0, right: 390, width: 390, height: 150 });
+    for (let i = 0; i < 5; i++) {
+      tabEnv.windowObj.__ROBIN_ON_SETTINGS__();
+    }
+    assert.strictEqual(
+      timelineWrap.getAttribute("data-mt-tab-pad"),
+      "53",
+      "Legitimate overlap at scrollY=0 must pad once and cap at tr.bottom"
+    );
+    assert.strictEqual(timelineWrap.style.getPropertyValue("padding-top"), "53px");
+
+    // 12e. Hiding tabs (hidePageHeader: true) clears any applied tab padding
+    tabEnv.windowObj.__ROBIN_SETTINGS__ = {
+      ...tabEnv.windowObj.__ROBIN_SETTINGS__,
+      hidePageHeader: true,
+    };
+    tabEnv.windowObj.__ROBIN_ON_SETTINGS__();
+    assert.strictEqual(
+      timelineWrap.getAttribute("data-mt-tab-pad"),
+      null,
+      "Hiding page header tabs must clear data-mt-tab-pad"
+    );
+    assert.strictEqual(timelineWrap.style.getPropertyValue("padding-top"), "");
   }
 
   console.log("ALL FOR YOU QUALITY FILTER TESTS PASSED!");

@@ -897,6 +897,7 @@
       el.style.removeProperty("display");
       el.removeAttribute("data-mt-robin-hide");
     }
+    clearTimelineTabPad();
   }
 
   function tabLabel(el) {
@@ -2345,19 +2346,63 @@
     return true;
   }
 
+  function clearTimelineTabPad() {
+    var padded = document.querySelectorAll("[data-mt-tab-pad]");
+    for (var i = 0; i < padded.length; i++) {
+      padded[i].style.removeProperty("padding-top");
+      padded[i].removeAttribute("data-mt-tab-pad");
+    }
+  }
+
   /**
    * After the avatar row is removed, X's sticky tab strip can sit out of flow
    * and cover the first post. Pad the timeline once so posts start below it.
    */
   function offsetTimelineBelowTabs() {
+    if (scrolling) return;
     var tabs = document.querySelector(TOP_CHROME_TABLIST);
-    var tweet = document.querySelector('article[data-testid="tweet"]');
-    if (!tabs || !tweet || tabs.contains(tweet)) return;
+    if (!tabs) {
+      clearTimelineTabPad();
+      return;
+    }
     var tr = tabs.getBoundingClientRect();
-    var wr = tweet.getBoundingClientRect();
-    if (tr.height < 8 || wr.top < -2 || wr.top >= tr.bottom - 2) return;
-    var overlap = Math.round(tr.bottom - wr.top);
-    if (overlap < 8 || overlap > 160) return;
+    if (tr.height < 8 || tr.width < 8) {
+      clearTimelineTabPad();
+      return;
+    }
+    if (tr.bottom <= 0 || tr.top > 120) return;
+
+    var scrollY = Math.max(
+      window.scrollY || 0,
+      (document.scrollingElement && document.scrollingElement.scrollTop) || 0,
+      (document.documentElement && document.documentElement.scrollTop) || 0,
+      typeof currentFeedScrollY === "function" ? currentFeedScrollY() : 0
+    );
+    if (scrollY > 4) return;
+
+    var tweets = document.querySelectorAll('article[data-testid="tweet"]');
+    var tweet = null;
+    var wr = null;
+    for (var i = 0; i < tweets.length; i++) {
+      var cand = tweets[i];
+      if (tabs.contains && tabs.contains(cand)) continue;
+      if (
+        cand.closest &&
+        cand.closest(
+          '[data-mt-quality-hide="1"], [data-mt-keyword-hide="1"], [data-mt-language-hide="1"], [data-mt-robin-hide="1"]'
+        )
+      ) {
+        continue;
+      }
+      var cr = cand.getBoundingClientRect();
+      if (!cr || cr.height < 8 || cr.width < 8 || cr.bottom <= 0) continue;
+      if (!wr || cr.top < wr.top) {
+        tweet = cand;
+        wr = cr;
+      }
+    }
+    if (!tweet || !wr) return;
+
     var node = tweet;
     var target = null;
     while (node && node !== document.body) {
@@ -2366,9 +2411,22 @@
       node = node.parentElement;
     }
     if (!target) return;
+
     var already = parseInt(target.getAttribute("data-mt-tab-pad") || "0", 10);
-    if (isNaN(already)) already = 0;
-    var next = already + overlap;
+    if (isNaN(already) || already < 0) already = 0;
+    var maxPad = Math.min(Math.ceil(tr.bottom), 120);
+    if (already > maxPad) {
+      already = maxPad;
+      target.setAttribute("data-mt-tab-pad", String(already));
+      target.style.setProperty("padding-top", already + "px", "important");
+    }
+
+    if (wr.top < -2 || wr.top >= tr.bottom - 2) return;
+    var overlap = Math.round(tr.bottom - wr.top);
+    if (overlap < 8 || overlap > 160) return;
+
+    var next = Math.min(already + overlap, maxPad);
+    if (next <= already) return;
     target.setAttribute("data-mt-tab-pad", String(next));
     target.style.setProperty("padding-top", next + "px", "important");
   }
@@ -2423,7 +2481,10 @@
         var tabsOk =
           !tablistQuick || tablistQuick.getAttribute("data-mt-robin-hide") === "1" ||
           (tablistQuick.closest && tablistQuick.closest("[data-mt-robin-hide]"));
-        if (tabsOk) return;
+        if (tabsOk) {
+          clearTimelineTabPad();
+          return;
+        }
       }
     }
 
@@ -2520,6 +2581,7 @@
 
     hideInlineHomeComposer(col);
     if (!hideTabs && !deferFeedChrome) offsetTimelineBelowTabs();
+    else clearTimelineTabPad();
     if (!deferFeedChrome) chromePassHref = location.href;
   }
 
