@@ -1646,14 +1646,15 @@ async function runTests() {
       { id: "12006", handle: "normalhandle", name: "🔥🔥", defaultProfileImage: true, bio: "", followers: 50, expectedReason: "bot_profile" },
       { id: "12007", handle: "followback_x", name: "Mike", friends: 1200, followers: 18, bio: "", userCreatedAt: daysAgoDate(15), expectedReason: "bot_account" },
       { id: "12008", handle: "spammer99", name: "Crypto Signals", statusesCount: 1500, userCreatedAt: daysAgoDate(10), bio: "", followers: 5, expectedReason: "bot_account" },
+      { id: "12009", handle: "myz1627404", name: "Charles_My", bio: "Tech & AI", followers: 12000, defaultProfileImage: false, expectedReason: "bot_handle" },
     ];
 
     const humanEntries = [
       { id: "12101", handle: "jane_smith1992", name: "Jane Smith", bio: "", followers: 8, userCreatedAt: daysAgoDate(20) },
       { id: "12102", handle: "newbie_coder", name: "Sam Patel", bio: "Learning Swift", defaultProfileImage: true, followers: 5, statusesCount: 15, userCreatedAt: daysAgoDate(10) },
-      { id: "12103", handle: "JaneDoe84729103", name: "Jane Doe", bio: "Teacher in Austin", followers: 80, userCreatedAt: daysAgoDate(400) },
+      { id: "12103", handle: "JaneDoe48291", name: "Jane Doe", bio: "Teacher in Austin", followers: 80, userCreatedAt: daysAgoDate(400) },
       { id: "12104", handle: "tanaka_dev", name: "田中太郎", bio: "", followers: 12, userCreatedAt: daysAgoDate(15) },
-      { id: "12105", handle: "bigaccount84729103", name: "84729103", bio: "", followers: 6000 },
+      { id: "12105", handle: "bigaccount99", name: "Big Account", bio: "", followers: 6000 },
       { id: "12106", handle: "corp_84729103", name: "", bio: "", followers: 200, verifiedType: "Business" },
       { id: "12107", handle: "JohnSmith84729103", name: "JohnSmith84729103", bio: "", followers: 12, following: true },
     ];
@@ -1725,7 +1726,7 @@ async function runTests() {
     const reqWithFlags = fnInternal.buildDecisionRequest([
       fnInternal.sanitizePost({
         id: "13001",
-        handle: "edge_case",
+        handle: "edge_case48291",
         name: "Edge",
         bio: "",
         defaultProfileImage: true,
@@ -1742,11 +1743,12 @@ async function runTests() {
     ]);
     assert(reqWithFlags.input.includes("default_avatar"), "default_avatar flag must appear for default avatar posts");
     assert(reqWithFlags.input.includes("no_bio"), "no_bio flag must appear when bio is empty");
+    assert(reqWithFlags.input.includes("numeric_handle"), "numeric_handle flag must appear for 5+ trailing digit handles");
     const lines = reqWithFlags.input.split("\n");
     const p0Header = lines.find((l) => l.startsWith("[P0]")) || "";
     const p1Header = lines.find((l) => l.startsWith("[P1]")) || "";
-    assert(p0Header.includes("default_avatar") && p0Header.includes("no_bio"));
-    assert(!p1Header.includes("default_avatar") && !p1Header.includes("no_bio"));
+    assert(p0Header.includes("default_avatar") && p0Header.includes("no_bio") && p0Header.includes("numeric_handle"));
+    assert(!p1Header.includes("default_avatar") && !p1Header.includes("no_bio") && !p1Header.includes("numeric_handle"));
   }
 
   // 12. offsetTimelineBelowTabs must not accumulate padding on hidden/zero-rect top posts or scrolled feeds

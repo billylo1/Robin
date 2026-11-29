@@ -127,6 +127,13 @@ function buildDecisionRequest(posts) {
     if (p.accountAgeDays !== null && p.accountAgeDays !== undefined && p.accountAgeDays < 365) {
       flags.push(`age=${p.accountAgeDays}d`);
     }
+    if (
+      p.handle &&
+      (/\d{5,}$/.test(p.handle) ||
+        /^(?:user|account|guest|member|twitter|xuser|anon|bot)[_-]?\d{4,}$/i.test(p.handle))
+    ) {
+      flags.push("numeric_handle");
+    }
     if (p.defaultProfileImage) flags.push("default_avatar");
     if (!p.bio) flags.push("no_bio");
     if (Array.isArray(p.urlDomains) && p.urlDomains.length > 0) {

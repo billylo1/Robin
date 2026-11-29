@@ -436,7 +436,7 @@
     if (!h) return false;
     if (/\d{7,}$/.test(h)) return true;
     var digits = h.replace(/\D/g, "");
-    return digits.length >= 8 && digits.length >= h.length * 0.5;
+    return digits.length >= 7 && digits.length >= h.length * 0.5;
   }
 
   function hasMediumTrailingDigits(handle) {
@@ -474,17 +474,30 @@
         ""
     ).toLowerCase();
     if (vt === "business" || vt === "government") return "";
-    if (typeof meta.followers === "number" && meta.followers >= 5000) return "";
 
     var score = 0;
     var handle = meta.handle || "";
+    var isStrongBotHandle =
+      isGenericDefaultHandle(handle) || hasLongDigitHandle(handle);
+    if (
+      !isStrongBotHandle &&
+      typeof meta.followers === "number" &&
+      meta.followers >= 5000
+    ) {
+      return "";
+    }
+
     var handleScore = 0;
-    if (isGenericDefaultHandle(handle) || hasLongDigitHandle(handle)) {
-      handleScore = 3;
+    if (isStrongBotHandle) {
+      handleScore = 4;
     } else if (hasMediumTrailingDigits(handle)) {
       handleScore = 2;
     }
     score += handleScore;
+
+    if (/\d{3,}$/.test(handle) && /_/.test(String(meta.name || ""))) {
+      score += 1;
+    }
 
     var noRealName = hasNoRealName(meta.name, handle);
     if (noRealName) score += 2;

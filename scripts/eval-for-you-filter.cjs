@@ -47,7 +47,7 @@ function hasLongDigitHandle(handle) {
   if (!h) return false;
   if (/\d{7,}$/.test(h)) return true;
   const digits = h.replace(/\D/g, "");
-  return digits.length >= 8 && digits.length >= h.length * 0.5;
+  return digits.length >= 7 && digits.length >= h.length * 0.5;
 }
 
 function hasMediumTrailingDigits(handle) {
@@ -81,17 +81,30 @@ function evaluateBotAccount(meta, verifiedType) {
   if (!meta) return "";
   const vt = String(verifiedType || "").toLowerCase();
   if (vt === "business" || vt === "government") return "";
-  if (typeof meta.followers === "number" && meta.followers >= 5000) return "";
 
   let score = 0;
   const handle = meta.handle || "";
+  const isStrongBotHandle =
+    isGenericDefaultHandle(handle) || hasLongDigitHandle(handle);
+  if (
+    !isStrongBotHandle &&
+    typeof meta.followers === "number" &&
+    meta.followers >= 5000
+  ) {
+    return "";
+  }
+
   let handleScore = 0;
-  if (isGenericDefaultHandle(handle) || hasLongDigitHandle(handle)) {
-    handleScore = 3;
+  if (isStrongBotHandle) {
+    handleScore = 4;
   } else if (hasMediumTrailingDigits(handle)) {
     handleScore = 2;
   }
   score += handleScore;
+
+  if (/\d{3,}$/.test(handle) && /_/.test(String(meta.name || ""))) {
+    score += 1;
+  }
 
   const noRealName = hasNoRealName(meta.name, handle);
   if (noRealName) score += 2;
