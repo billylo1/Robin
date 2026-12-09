@@ -65,7 +65,7 @@
 		E7DCF4F26AAD3D386F5BCCD7 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
 		F3E22E8D646E250837757F79 /* Robin.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Robin.entitlements; sourceTree = "<group>"; };
 		FB76E59A7154998AEA2DEA8E /* Robin.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Robin.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		"TEMP_AE94BFCF-1766-4136-9CE1-C91F9D52CEEE" /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
+		"TEMP_21187138-0B4A-4D24-BD54-22FEE26BBCDD" /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -181,10 +181,10 @@
 			path = Resources;
 			sourceTree = "<group>";
 		};
-		"TEMP_BE9371D6-4835-48D3-9F92-BD972B13123C" /* ios */ = {
+		"TEMP_E8B66DB4-EDBA-47D9-99E6-1A7CD18890A2" /* ios */ = {
 			isa = PBXGroup;
 			children = (
-				"TEMP_AE94BFCF-1766-4136-9CE1-C91F9D52CEEE" /* Config.xcconfig */,
+				"TEMP_21187138-0B4A-4D24-BD54-22FEE26BBCDD" /* Config.xcconfig */,
 			);
 			path = ios;
 			sourceTree = "<group>";
@@ -353,7 +353,7 @@
 		};
 		C47C3DAB46D9040153520C7E /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_AE94BFCF-1766-4136-9CE1-C91F9D52CEEE" /* Config.xcconfig */;
+			baseConfigurationReference = "TEMP_21187138-0B4A-4D24-BD54-22FEE26BBCDD" /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -411,7 +411,7 @@
 		};
 		D80246C00E14E3392654CD99 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_AE94BFCF-1766-4136-9CE1-C91F9D52CEEE" /* Config.xcconfig */;
+			baseConfigurationReference = "TEMP_21187138-0B4A-4D24-BD54-22FEE26BBCDD" /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
