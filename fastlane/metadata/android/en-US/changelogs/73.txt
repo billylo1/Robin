@@ -1,0 +1,1 @@
+Fixed feed filtering losing track of hidden posts or turning blank after scrolling down many pages.

@@ -1,1 +1,1 @@
-Strengthened bot-account filtering on For You and category feeds to catch accounts with long numeric handles and synthetic display names.
+Fixed feed filtering losing track of hidden posts or turning blank after scrolling down many pages.

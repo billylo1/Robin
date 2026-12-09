@@ -124,9 +124,15 @@
     try {
       var isFollowingOp = op === "HomeLatestTimeline";
       var onQualityPath = isQualityFeedPath();
-      window.__ROBIN_QUALITY_FEED_ACTIVE__ = !isFollowingOp && onQualityPath;
-      if (isFollowingOp && typeof resetQualityFeedView === "function") {
-        resetQualityFeedView();
+      var onOtherHomeTab =
+        isHomePath() &&
+        typeof selectedHomeTabKind === "function" &&
+        selectedHomeTabKind() === "other";
+      if (!(isFollowingOp && onOtherHomeTab)) {
+        window.__ROBIN_QUALITY_FEED_ACTIVE__ = !isFollowingOp && onQualityPath;
+        if (isFollowingOp && typeof resetQualityFeedView === "function") {
+          resetQualityFeedView();
+        }
       }
       var ins = extractTimelineInstructions(JSON.parse(text));
       var batch = [];
@@ -232,7 +238,7 @@
 
   // --- For You Quality Filter (Tier 0 cache + Tier 1 heuristics + Tier 2 Decisions API bridge) ---
   var QUALITY_BATCH_MAX = 20;
-  var QUALITY_CACHE_MAX = 1000;
+  var QUALITY_CACHE_MAX = 2500;
   var qualityDecisionById = {};
   var qualityReasonById = {};
   var qualityDecisionOrder = [];
@@ -243,6 +249,7 @@
   var qualityRevealSlop = false;
   var qualityApplyPendingAfterScroll = false;
   var scrollerNudgeScheduled = false;
+  var scrollerNudgePendingAfterScroll = false;
   var lastReportedQualityStatus = "";
   var lastQualityFeedKey = isQualityFeedPath()
     ? isHomePath()
@@ -1524,9 +1531,46 @@
     }
   }
 
+  function cellIsWhoToFollow(cell) {
+    if (!cell || !cell.querySelectorAll) return false;
+    if (cell.querySelector && cell.querySelector('article[data-testid="tweet"]')) {
+      return false;
+    }
+    var scopeText = (cell.textContent || "").toLowerCase();
+    if (scopeText.indexOf("follow") === -1 && scopeText.indexOf("premium") === -1) {
+      return false;
+    }
+    var nodes = cell.querySelectorAll("h2, [role='heading'], span");
+    for (var i = 0; i < nodes.length; i++) {
+      var t = (nodes[i].textContent || "").trim().toLowerCase();
+      if (
+        t === "who to follow" ||
+        t === "topics to follow" ||
+        t === "subscribe to premium"
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function hideWhoToFollowBlocks(root) {
-    if (!currentSettings().hideWhoToFollow) return;
     var scope = root && root.querySelectorAll ? root : document;
+    if (!currentSettings().hideWhoToFollow) {
+      if (scope.getAttribute && scope.getAttribute("data-mt-who-hide") === "1") {
+        unmarkWhoHide(scope);
+      }
+      var whoHidden = scope.querySelectorAll
+        ? scope.querySelectorAll('[data-mt-who-hide="1"]')
+        : [];
+      for (var wh = 0; wh < whoHidden.length; wh++) unmarkWhoHide(whoHidden[wh]);
+      return;
+    }
+    if (scope.getAttribute && scope.getAttribute("data-testid") === "cellInnerDiv") {
+      if (cellIsWhoToFollow(scope)) markWhoHide(scope);
+      else unmarkWhoHide(scope);
+      return;
+    }
     var isWide =
       scope === document ||
       scope === document.documentElement ||
@@ -1551,11 +1595,24 @@
         t === "topics to follow" ||
         t === "subscribe to premium"
       ) {
+        var cell = h.closest && h.closest('[data-testid="cellInnerDiv"]');
+        if (cell) {
+          if (!cell.querySelector || !cell.querySelector('article[data-testid="tweet"]')) {
+            markWhoHide(cell);
+          }
+          return;
+        }
         var block =
-          h.closest('[data-testid="cellInnerDiv"]') ||
-          h.closest("section") ||
+          (h.closest && (h.closest("aside") || h.closest("section"))) ||
           h.parentElement;
-        if (block) block.style.setProperty("display", "none", "important");
+        if (
+          block &&
+          (!block.querySelector ||
+            (!block.querySelector('article[data-testid="tweet"]') &&
+              !block.querySelector('[data-testid="cellInnerDiv"]')))
+        ) {
+          markRobinHide(block);
+        }
       }
     }
     if (scope.matches && scope.matches("h2, span")) consider(scope);
@@ -1686,8 +1743,17 @@
   }
 
   function hideLiveContentBlocks(root) {
-    if (!currentSettings().hideLiveContent || !isHomePath()) return;
     var scope = root && root.querySelectorAll ? root : document;
+    if (!currentSettings().hideLiveContent || !isHomePath()) {
+      if (scope.getAttribute && scope.getAttribute("data-mt-live-hide") === "1") {
+        unmarkLiveHide(scope);
+      }
+      var liveHidden = scope.querySelectorAll
+        ? scope.querySelectorAll('[data-mt-live-hide="1"]')
+        : [];
+      for (var lh = 0; lh < liveHidden.length; lh++) unmarkLiveHide(liveHidden[lh]);
+      return;
+    }
     // Embedded magenta “+N · Event” chips inside tweets.
     hideLiveChipNodes(scope);
     // Dedicated live/broadcast timeline modules (no normal tweet body).
@@ -1698,8 +1764,11 @@
       cells = scope.querySelectorAll('[data-testid="cellInnerDiv"]');
     }
     for (var i = 0; i < cells.length; i++) {
-      if (cells[i].getAttribute("data-mt-robin-hide") === "1") continue;
-      if (cellLooksLikeLivePromo(cells[i])) markRobinHide(cells[i]);
+      if (cells[i].getAttribute("data-mt-robin-hide") === "1") {
+        unhideRobin(cells[i]);
+      }
+      if (cellLooksLikeLivePromo(cells[i])) markLiveHide(cells[i]);
+      else unmarkLiveHide(cells[i]);
     }
   }
 
@@ -1716,8 +1785,19 @@
       var s = document.createElement("style");
       s.id = "robin-quality-css";
       s.textContent =
-        '[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]{height:1px !important;min-height:0 !important;max-height:1px !important;padding:0 !important;margin:0 !important;border:0 !important;overflow:hidden !important;opacity:0 !important;pointer-events:none !important;}' +
-        '[data-testid="cellInnerDiv"][data-mt-quality-hide="1"] > *{display:none !important;}';
+        '[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]),' +
+        '[data-testid="cellInnerDiv"][data-mt-who-hide="1"],' +
+        '[data-testid="cellInnerDiv"][data-mt-live-hide="1"]' +
+        "{height:1px !important;min-height:0 !important;max-height:1px !important;padding:0 !important;margin:0 !important;border:0 !important;overflow:hidden !important;opacity:0 !important;pointer-events:none !important;}" +
+        '[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]) > *,' +
+        '[data-testid="cellInnerDiv"][data-mt-who-hide="1"] > *,' +
+        '[data-testid="cellInnerDiv"][data-mt-live-hide="1"] > *' +
+        "{height:1px !important;min-height:0 !important;max-height:1px !important;padding:0 !important;margin:0 !important;border:0 !important;overflow:hidden !important;visibility:hidden !important;opacity:0 !important;pointer-events:none !important;}" +
+        '[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]) > * > *,' +
+        '[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]) article,' +
+        '[data-testid="cellInnerDiv"][data-mt-who-hide="1"] > * > *,' +
+        '[data-testid="cellInnerDiv"][data-mt-live-hide="1"] > * > *' +
+        "{display:none !important;}";
       var parent = document.head || document.documentElement;
       if (parent && parent.appendChild) parent.appendChild(s);
     } catch (e) {}
@@ -1728,13 +1808,19 @@
     scrollerNudgeScheduled = true;
     function run() {
       scrollerNudgeScheduled = false;
-      if (scrolling) return;
+      if (scrolling) {
+        scrollerNudgePendingAfterScroll = true;
+        return;
+      }
       try {
         var s = window.scroller;
         if (s && typeof s._update === "function") {
           s._update();
         }
       } catch (e) {}
+      if (typeof queueMountedCells === "function" && queueMountedCells() > 0) {
+        schedule();
+      }
     }
     if (typeof requestAnimationFrame === "function") {
       requestAnimationFrame(function () {
@@ -1758,38 +1844,92 @@
     }
   }
 
+  function syncCellAriaHidden(el) {
+    if (!el) return;
+    var hidden =
+      el.getAttribute("data-mt-quality-hide") === "1" ||
+      el.getAttribute("data-mt-who-hide") === "1" ||
+      el.getAttribute("data-mt-live-hide") === "1";
+    if (hidden) el.setAttribute("aria-hidden", "true");
+    else el.removeAttribute("aria-hidden");
+  }
+
+  function markWhoHide(el) {
+    if (!el) return;
+    var wasHidden = el.getAttribute("data-mt-who-hide") === "1";
+    ensureQualityCssActive();
+    el.setAttribute("data-mt-who-hide", "1");
+    syncCellAriaHidden(el);
+    updateCellHideDisplay(el);
+    if (!wasHidden) nudgeVirtualScroller();
+  }
+
+  function unmarkWhoHide(el) {
+    if (!el || !el.removeAttribute) return;
+    if (el.getAttribute("data-mt-who-hide") !== "1") return;
+    el.removeAttribute("data-mt-who-hide");
+    syncCellAriaHidden(el);
+    updateCellHideDisplay(el);
+    nudgeVirtualScroller();
+  }
+
+  function markLiveHide(el) {
+    if (!el) return;
+    var wasHidden = el.getAttribute("data-mt-live-hide") === "1";
+    ensureQualityCssActive();
+    el.setAttribute("data-mt-live-hide", "1");
+    syncCellAriaHidden(el);
+    updateCellHideDisplay(el);
+    if (!wasHidden) nudgeVirtualScroller();
+  }
+
+  function unmarkLiveHide(el) {
+    if (!el || !el.removeAttribute) return;
+    if (el.getAttribute("data-mt-live-hide") !== "1") return;
+    el.removeAttribute("data-mt-live-hide");
+    syncCellAriaHidden(el);
+    updateCellHideDisplay(el);
+    nudgeVirtualScroller();
+  }
+
   function unmarkQualityHide(el) {
     if (!el || !el.removeAttribute) return;
     var hadHide = el.getAttribute("data-mt-quality-hide") === "1";
     var hadRev = el.getAttribute("data-mt-quality-revealed") === "1";
-    if (!hadHide && !hadRev && el.getAttribute("data-mt-quality-label") === null) return;
+    var hadId = el.getAttribute("data-mt-quality-id") !== null;
+    if (!hadHide && !hadRev && !hadId && el.getAttribute("data-mt-quality-label") === null) return;
     el.removeAttribute("data-mt-quality-hide");
     el.removeAttribute("data-mt-quality-revealed");
     el.removeAttribute("data-mt-quality-label");
-    el.removeAttribute("aria-hidden");
+    el.removeAttribute("data-mt-quality-id");
+    syncCellAriaHidden(el);
     updateCellHideDisplay(el);
     if (hadHide) nudgeVirtualScroller();
   }
 
-  function markQualityHide(el) {
+  function markQualityHide(el, statusId) {
     if (!el) return;
     var wasHidden = el.getAttribute("data-mt-quality-hide") === "1";
     ensureQualityCssActive();
     el.removeAttribute("data-mt-quality-revealed");
     el.removeAttribute("data-mt-quality-label");
     el.setAttribute("data-mt-quality-hide", "1");
-    el.setAttribute("aria-hidden", "true");
+    if (statusId) el.setAttribute("data-mt-quality-id", String(statusId));
+    else el.removeAttribute("data-mt-quality-id");
+    syncCellAriaHidden(el);
     updateCellHideDisplay(el);
     if (!wasHidden) nudgeVirtualScroller();
   }
 
-  function markQualityRevealed(el, reason) {
+  function markQualityRevealed(el, reason, statusId) {
     if (!el) return;
     var hadHide = el.getAttribute("data-mt-quality-hide") === "1";
     el.removeAttribute("data-mt-quality-hide");
-    el.removeAttribute("aria-hidden");
     el.setAttribute("data-mt-quality-revealed", "1");
     el.setAttribute("data-mt-quality-label", qualityReasonLabel(reason));
+    if (statusId) el.setAttribute("data-mt-quality-id", String(statusId));
+    else el.removeAttribute("data-mt-quality-id");
+    syncCellAriaHidden(el);
     updateCellHideDisplay(el);
     if (hadHide) nudgeVirtualScroller();
   }
@@ -1811,7 +1951,9 @@
         ? cell
         : cell.querySelector('article[data-testid="tweet"]');
     if (!article || !article.querySelector) return "";
-    var link = article.querySelector('a[href*="/status/"]');
+    var link = article.querySelector('a[href*="/status/"] time');
+    link = link && link.closest ? link.closest("a") : null;
+    if (!link) link = article.querySelector('a[href*="/status/"]');
     if (!link) return "";
     var m = /^\/([A-Za-z0-9_]+)\/status\/\d+/.exec(link.getAttribute("href") || "");
     return m ? m[1].toLowerCase() : "";
@@ -1856,8 +1998,12 @@
     return false;
   }
 
-  function shouldQualityHideCell(cell, settings) {
-    if (!isQualityFeedActive(settings)) return false;
+  function shouldQualityHideCell(cell, settings, qualityActive) {
+    var active =
+      typeof qualityActive === "boolean"
+        ? qualityActive
+        : isQualityFeedActive(settings);
+    if (!active) return false;
     if (cellIsFocalStatus(cell)) return false;
     var id = statusIdFromCell(cell);
     if (id) {
@@ -1881,24 +2027,41 @@
     return "cached_acct";
   }
 
-  function applyQualityCellState(cell, settings, protectScroll) {
-    if (!shouldQualityHideCell(cell, settings)) {
+  function applyQualityCellState(cell, settings, protectScroll, qualityActive) {
+    var active =
+      typeof qualityActive === "boolean"
+        ? qualityActive
+        : isQualityFeedActive(settings);
+    if (!shouldQualityHideCell(cell, settings, active)) {
       unmarkQualityHide(cell);
+      if (processedCellState && processedCellState.has(cell)) {
+        recordProcessedCell(cell, settings, { qualityActive: active });
+      }
       return false;
     }
     var id = statusIdFromCell(cell);
     var reason = qualityReasonForCell(cell);
     if (id) noteQualityHidden(id, reason);
     if (qualityRevealSlop) {
-      markQualityRevealed(cell, reason);
+      markQualityRevealed(cell, reason, id);
+      if (processedCellState && processedCellState.has(cell)) {
+        recordProcessedCell(cell, settings, { qualityActive: active });
+      }
       return false;
     }
     if (protectScroll && cellIsProtectedForScroll(cell)) {
       cell.removeAttribute("data-mt-quality-revealed");
       cell.removeAttribute("data-mt-quality-label");
+      cell.removeAttribute("data-mt-quality-id");
+      if (processedCellState && processedCellState.has(cell)) {
+        recordProcessedCell(cell, settings, { qualityActive: active });
+      }
       return false;
     }
-    markQualityHide(cell);
+    markQualityHide(cell, id);
+    if (processedCellState && processedCellState.has(cell)) {
+      recordProcessedCell(cell, settings, { qualityActive: active });
+    }
     return true;
   }
 
@@ -1928,7 +2091,7 @@
       cells = scope.querySelectorAll('[data-testid="cellInnerDiv"]');
     }
     for (var i = 0; i < cells.length; i++) {
-      applyQualityCellState(cells[i], settings, protectScroll);
+      applyQualityCellState(cells[i], settings, protectScroll, active);
     }
     reportQualityStatus();
   }
@@ -2402,7 +2565,7 @@
       if (
         cand.closest &&
         cand.closest(
-          '[data-mt-quality-hide="1"], [data-mt-keyword-hide="1"], [data-mt-language-hide="1"], [data-mt-robin-hide="1"]'
+          '[data-mt-quality-hide="1"], [data-mt-who-hide="1"], [data-mt-live-hide="1"], [data-mt-keyword-hide="1"], [data-mt-language-hide="1"], [data-mt-robin-hide="1"]'
         )
       ) {
         continue;
@@ -2541,13 +2704,15 @@
           );
         if (hasCompose && br.height < 480) {
           // Don't hide a top block that also owns the timeline.
-          if (!block.querySelector('article[data-testid="tweet"]')) {
+          if (!block.querySelector('article[data-testid="tweet"], [data-testid="cellInnerDiv"]')) {
             markRobinHide(block);
           }
           continue;
         }
         if (hasFeedSwitch && br.height < 100 && !deferFeedChrome) {
-          markRobinHide(block);
+          if (!block.querySelector('article[data-testid="tweet"], [data-testid="cellInnerDiv"]')) {
+            markRobinHide(block);
+          }
         }
       }
 
@@ -2622,7 +2787,10 @@
       var best = null;
       for (var k = 0; k < 16 && p && p !== col; k++) {
         // Never hide a wrapper that also contains the timeline.
-        if (p.querySelector && p.querySelector('article[data-testid="tweet"]')) {
+        if (
+          p.querySelector &&
+          p.querySelector('article[data-testid="tweet"], [data-testid="cellInnerDiv"]')
+        ) {
           break;
         }
         var r = p.getBoundingClientRect();
@@ -2642,7 +2810,10 @@
         // Fallback: hide a mid-sized ancestor near the top even without copy match.
         p = hook;
         for (var k2 = 0; k2 < 10 && p && p !== col; k2++) {
-          if (p.querySelector && p.querySelector('article[data-testid="tweet"]')) {
+          if (
+            p.querySelector &&
+            p.querySelector('article[data-testid="tweet"], [data-testid="cellInnerDiv"]')
+          ) {
             break;
           }
           var r2 = p.getBoundingClientRect();
@@ -2655,7 +2826,10 @@
       }
       if (best && !hidden[best]) {
         // Final guard: do not blank the feed column.
-        if (best.querySelector && best.querySelector('article[data-testid="tweet"]')) {
+        if (
+          best.querySelector &&
+          best.querySelector('article[data-testid="tweet"], [data-testid="cellInnerDiv"]')
+        ) {
           continue;
         }
         hidden[best] = true;
@@ -3324,7 +3498,9 @@
       if (
         cell.getAttribute &&
         (cell.getAttribute("data-mt-robin-hide") === "1" ||
-          cell.getAttribute("data-mt-quality-hide") === "1")
+          cell.getAttribute("data-mt-quality-hide") === "1" ||
+          cell.getAttribute("data-mt-who-hide") === "1" ||
+          cell.getAttribute("data-mt-live-hide") === "1")
       ) {
         return true;
       }
@@ -3627,12 +3803,207 @@
   window.addEventListener("beforeunload", persistSessionOnUnload);
 
   var DRAIN_BUDGET = 64;
-  var processedCells = typeof WeakSet === "function" ? new WeakSet() : null;
+  var processedCellState = typeof WeakMap === "function" ? new WeakMap() : null;
   var needsFullPass = true;
   var pendingNodes = [];
   var pendingSeen = typeof WeakSet === "function" ? new WeakSet() : null;
   var scrolling = false;
   var scrollIdleTimer = 0;
+
+  function nodeContains(parent, child) {
+    if (!parent || !child) return false;
+    if (typeof parent.contains === "function") return parent.contains(child);
+    var cur = child;
+    while (cur) {
+      if (cur === parent) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function currentCellQualitySig(id, handle, settings, qualityActive) {
+    var s = settings || currentSettings();
+    var mode = qualityFilterMode(s);
+    var active =
+      typeof qualityActive === "boolean"
+        ? qualityActive
+          ? "1"
+          : "0"
+        : isQualityFeedActive(s)
+          ? "1"
+          : "0";
+    var rev = qualityRevealSlop ? "1" : "0";
+    var v = id ? qualityDecisionById[id] || "" : "";
+    var r = id ? qualityReasonById[id] || "" : "";
+    var h = handle && qualityHiddenHandles[handle] ? "1" : "0";
+    return mode + ":" + active + ":" + rev + ":" + v + ":" + r + ":" + h;
+  }
+
+  function cellHideFlags(cell) {
+    return (
+      (cell.getAttribute("data-mt-quality-hide") === "1" ? "q" : "") +
+      (cell.getAttribute("data-mt-quality-revealed") === "1" ? "r" : "") +
+      (cell.getAttribute("data-mt-who-hide") === "1" ? "w" : "") +
+      (cell.getAttribute("data-mt-live-hide") === "1" ? "l" : "") +
+      (cell.getAttribute("data-mt-keyword-hide") === "1" ? "k" : "") +
+      (cell.getAttribute("data-mt-language-hide") === "1" ? "g" : "") +
+      (cell.getAttribute("data-mt-robin-hide") === "1" ? "x" : "")
+    );
+  }
+
+  function recordProcessedCell(cell, settings, cached) {
+    if (!processedCellState || !cell) return;
+    var firstChild =
+      cell.firstElementChild !== undefined
+        ? cell.firstElementChild
+        : (cell.children && cell.children[0]) || null;
+    var childCount =
+      typeof cell.childElementCount === "number"
+        ? cell.childElementCount
+        : cell.children
+          ? cell.children.length
+          : 0;
+    var articleEl =
+      cached && cached.articleEl !== undefined
+        ? cached.articleEl
+        : cell.matches && cell.matches('article[data-testid="tweet"]')
+          ? cell
+          : cell.querySelector
+            ? cell.querySelector('article[data-testid="tweet"]')
+            : null;
+    var linkEl = null;
+    var href = "";
+    var id = "";
+    var handle = "";
+    var textEl = null;
+    var textLen = 0;
+    var articleTextLen = 0;
+    var articleACount = -1;
+    var qualityActive =
+      cached && typeof cached.qualityActive === "boolean"
+        ? cached.qualityActive
+        : undefined;
+    if (articleEl) {
+      articleACount = articleEl.getElementsByTagName
+        ? articleEl.getElementsByTagName("a").length
+        : -1;
+      if (articleEl.querySelector && articleACount !== 0) {
+        var timeEl = articleEl.querySelector('a[href*="/status/"] time');
+        linkEl = timeEl && timeEl.closest ? timeEl.closest("a") : null;
+        if (!linkEl) linkEl = articleEl.querySelector('a[href*="/status/"]');
+        if (linkEl) {
+          href = linkEl.getAttribute("href") || "";
+          var sm = /^\/([A-Za-z0-9_]+)\/status\/(\d+)/.exec(href);
+          if (sm) {
+            handle = sm[1].toLowerCase();
+            id = sm[2];
+          } else {
+            var idm = /\/status\/(\d+)/.exec(href);
+            if (idm) id = idm[1];
+          }
+        }
+      }
+      textEl =
+        cached && cached.textEl !== undefined
+          ? cached.textEl
+          : articleEl.querySelector
+            ? articleEl.querySelector('[data-testid="tweetText"]')
+            : null;
+      textLen = textEl ? (textEl.textContent || "").length : 0;
+      articleTextLen = (articleEl.textContent || "").length;
+    } else {
+      textLen = (cell.textContent || "").length;
+    }
+    processedCellState.set(cell, {
+      firstChild: firstChild,
+      childCount: childCount,
+      articleEl: articleEl,
+      linkEl: linkEl,
+      href: href,
+      id: id,
+      handle: handle,
+      textEl: textEl,
+      textLen: textLen,
+      articleTextLen: articleTextLen,
+      articleACount: articleACount,
+      qualitySig: articleEl
+        ? currentCellQualitySig(id, handle, settings, qualityActive)
+        : "",
+      hideFlags: cellHideFlags(cell),
+    });
+  }
+
+  function cellNeedsReprocess(cell, settings, qualityActive) {
+    if (!processedCellState || !cell) return true;
+    var prev = processedCellState.get(cell);
+    if (!prev) return true;
+    var firstChild =
+      cell.firstElementChild !== undefined
+        ? cell.firstElementChild
+        : (cell.children && cell.children[0]) || null;
+    var childCount =
+      typeof cell.childElementCount === "number"
+        ? cell.childElementCount
+        : cell.children
+          ? cell.children.length
+          : 0;
+    if (firstChild !== prev.firstChild || childCount !== prev.childCount) {
+      return true;
+    }
+    if (cellHideFlags(cell) !== prev.hideFlags) {
+      return true;
+    }
+    if (prev.articleEl) {
+      if (!prev.articleEl.isConnected || !nodeContains(cell, prev.articleEl)) {
+        return true;
+      }
+      if (!prev.linkEl) {
+        var curACount = prev.articleEl.getElementsByTagName
+          ? prev.articleEl.getElementsByTagName("a").length
+          : -1;
+        if (
+          (curACount >= 0 && curACount !== prev.articleACount) ||
+          (prev.articleEl.textContent || "").length !== prev.articleTextLen
+        ) {
+          return true;
+        }
+      } else if (
+        !prev.linkEl.isConnected ||
+        !nodeContains(prev.articleEl, prev.linkEl) ||
+        (prev.linkEl.getAttribute("href") || "") !== prev.href
+      ) {
+        return true;
+      }
+      if (prev.textEl) {
+        if (
+          !prev.textEl.isConnected ||
+          !nodeContains(prev.articleEl, prev.textEl) ||
+          (prev.textEl.textContent || "").length !== prev.textLen
+        ) {
+          return true;
+        }
+      } else if ((prev.articleEl.textContent || "").length !== prev.articleTextLen) {
+        return true;
+      }
+      if (
+        prev.qualitySig !==
+        currentCellQualitySig(prev.id, prev.handle, settings, qualityActive)
+      ) {
+        return true;
+      }
+      return false;
+    }
+    if (
+      cell.getAttribute("data-mt-quality-hide") === "1" ||
+      cell.getAttribute("data-mt-quality-revealed") === "1"
+    ) {
+      return true;
+    }
+    if ((cell.textContent || "").length !== prev.textLen) {
+      return true;
+    }
+    return false;
+  }
 
   function rememberPending(n) {
     if (!n || n.nodeType !== 1) return;
@@ -3670,107 +4041,145 @@
     return [n];
   }
 
-  function filterCell(cell) {
+  function filterCell(cell, qualityActive) {
     if (!cell || !cell.isConnected) return;
-    if (processedCells) processedCells.add(cell);
-
-    // 1. Focal status bypass
-    if (cellIsFocalStatus(cell)) {
-      unmarkKeywordHide(cell);
-      unmarkLanguageHide(cell);
-      unmarkQualityHide(cell);
-      return;
-    }
-
     var settings = currentSettings();
+    var qActive =
+      typeof qualityActive === "boolean"
+        ? qualityActive
+        : isQualityFeedActive(settings);
+    var articleEl =
+      cell.matches && cell.matches('article[data-testid="tweet"]')
+        ? cell
+        : cell.querySelector
+          ? cell.querySelector('article[data-testid="tweet"]')
+          : null;
+    var firstTweetText =
+      articleEl && articleEl.querySelector
+        ? articleEl.querySelector('[data-testid="tweetText"]')
+        : cell.querySelector
+          ? cell.querySelector('[data-testid="tweetText"]')
+          : null;
+    var cached = {
+      articleEl: articleEl,
+      textEl: firstTweetText,
+      qualityActive: qActive,
+    };
+    try {
+      if (cell.getAttribute && cell.getAttribute("data-mt-robin-hide") === "1") {
+        unhideRobin(cell);
+      }
 
-    // 1b. For You quality filter (Tier 0 cache + Tier 1 heuristics + Tier 2 AI verdicts)
-    if (applyQualityCellState(cell, settings, true)) {
-      return;
-    }
-
-    // 2. Social context (repost time)
-    if (settings.preferLatest && isHomePath() && hasRepostTimes) {
-      labelRepostTimes(cell);
-    }
-
-    // 3. Who to follow / suggested follows
-    if (settings.hideWhoToFollow) {
-      hideWhoToFollowBlocks(cell);
-      if (cell.getAttribute("data-mt-robin-hide") === "1") {
+      // 1. Focal status bypass
+      if (cellIsFocalStatus(cell)) {
+        unmarkKeywordHide(cell);
+        unmarkLanguageHide(cell);
+        unmarkQualityHide(cell);
+        unmarkWhoHide(cell);
+        unmarkLiveHide(cell);
         return;
       }
-    }
 
-    // 4. Live / Spaces / Broadcast promos
-    if (settings.hideLiveContent) {
-      if (cellLooksLikeLivePromo(cell)) {
-        markRobinHide(cell);
+      // 1b. For You quality filter (Tier 0 cache + Tier 1 heuristics + Tier 2 AI verdicts)
+      if (applyQualityCellState(cell, settings, true, qActive)) {
+        unmarkWhoHide(cell);
+        unmarkLiveHide(cell);
         return;
       }
-    }
 
-    // 5. Keyword & Language filtering (single pass over tweet text)
-    var patterns = keywordPatternsFor(settings);
-    var allowedSet = allowedLanguageSetFor(settings);
+      // 2. Social context (repost time)
+      if (settings.preferLatest && isHomePath() && hasRepostTimes) {
+        labelRepostTimes(cell);
+      }
 
-    if (!patterns.length && !allowedSet) {
-      unmarkKeywordHide(cell);
-      unmarkLanguageHide(cell);
-      return;
-    }
+      // 3. Who to follow / suggested follows (never inside a tweet article)
+      if (settings.hideWhoToFollow && !articleEl && cellIsWhoToFollow(cell)) {
+        markWhoHide(cell);
+        unmarkLiveHide(cell);
+        unmarkKeywordHide(cell);
+        unmarkLanguageHide(cell);
+        return;
+      }
+      unmarkWhoHide(cell);
 
-    var textNodes = cell.querySelectorAll
-      ? cell.querySelectorAll('[data-testid="tweetText"]')
-      : [];
-    if (!textNodes || !textNodes.length) {
-      // If no text nodes, leave visible (media-only or unhydrated)
-      unmarkKeywordHide(cell);
-      unmarkLanguageHide(cell);
-      return;
-    }
+      // 4. Live / Spaces / Broadcast promos (skip normal tweets with tweetText)
+      if (
+        settings.hideLiveContent &&
+        isHomePath() &&
+        !(articleEl && firstTweetText) &&
+        cellLooksLikeLivePromo(cell)
+      ) {
+        markLiveHide(cell);
+        unmarkKeywordHide(cell);
+        unmarkLanguageHide(cell);
+        return;
+      }
+      unmarkLiveHide(cell);
 
-    var fullText = "";
-    var hasAllowedLang = false;
-    var foundAnyLang = false;
+      // 5. Keyword & Language filtering (single pass over tweet text)
+      var patterns = keywordPatternsFor(settings);
+      var allowedSet = allowedLanguageSetFor(settings);
 
-    for (var ti = 0; ti < textNodes.length; ti++) {
-      var tn = textNodes[ti];
-      var txt = tn.textContent || "";
-      if (txt) fullText += "\n" + txt;
+      if (!patterns.length && !allowedSet) {
+        unmarkKeywordHide(cell);
+        unmarkLanguageHide(cell);
+        return;
+      }
 
-      if (allowedSet && !hasAllowedLang) {
-        var l = nodeDetectedLanguage(tn);
-        if (l) {
-          foundAnyLang = true;
-          if (allowedSet[l]) hasAllowedLang = true;
+      var textNodes = cell.querySelectorAll
+        ? cell.querySelectorAll('[data-testid="tweetText"]')
+        : [];
+      if (!textNodes || !textNodes.length) {
+        // If no text nodes, leave visible (media-only or unhydrated)
+        unmarkKeywordHide(cell);
+        unmarkLanguageHide(cell);
+        return;
+      }
+
+      var fullText = "";
+      var hasAllowedLang = false;
+      var foundAnyLang = false;
+
+      for (var ti = 0; ti < textNodes.length; ti++) {
+        var tn = textNodes[ti];
+        var txt = tn.textContent || "";
+        if (txt) fullText += "\n" + txt;
+
+        if (allowedSet && !hasAllowedLang) {
+          var l = nodeDetectedLanguage(tn);
+          if (l) {
+            foundAnyLang = true;
+            if (allowedSet[l]) hasAllowedLang = true;
+          }
         }
       }
-    }
 
-    // Check keyword patterns
-    if (patterns.length) {
-      if (fullText && textHitsKeyword(fullText, patterns)) {
-        markKeywordHide(cell);
+      // Check keyword patterns
+      if (patterns.length) {
+        if (fullText && textHitsKeyword(fullText, patterns)) {
+          markKeywordHide(cell);
+        } else {
+          unmarkKeywordHide(cell);
+        }
       } else {
         unmarkKeywordHide(cell);
       }
-    } else {
-      unmarkKeywordHide(cell);
-    }
 
-    // Check allowed languages
-    if (allowedSet) {
-      if (!foundAnyLang) {
-        // No recognizable language or undetermined: keep visible
-        unmarkLanguageHide(cell);
-      } else if (hasAllowedLang) {
-        unmarkLanguageHide(cell);
+      // Check allowed languages
+      if (allowedSet) {
+        if (!foundAnyLang) {
+          // No recognizable language or undetermined: keep visible
+          unmarkLanguageHide(cell);
+        } else if (hasAllowedLang) {
+          unmarkLanguageHide(cell);
+        } else {
+          markLanguageHide(cell);
+        }
       } else {
-        markLanguageHide(cell);
+        unmarkLanguageHide(cell);
       }
-    } else {
-      unmarkLanguageHide(cell);
+    } finally {
+      recordProcessedCell(cell, settings, cached);
     }
   }
 
@@ -3783,6 +4192,9 @@
     hideForYouTab();
     preferLatest();
 
+    var settings = currentSettings();
+    var qualityActive = isQualityFeedActive(settings);
+
     if (needsFullPass) {
       needsFullPass = false;
       pendingNodes = [];
@@ -3790,10 +4202,15 @@
       labelRepostTimes(document);
       hideOpenAppNags();
       hideWhoToFollowBlocks(document);
-      hideLiveContentBlocks(document);
+      if (settings.hideLiveContent && isHomePath()) {
+        hideLiveChipNodes(document);
+      } else {
+        var liveHidden = document.querySelectorAll('[data-mt-live-hide="1"]');
+        for (var lh = 0; lh < liveHidden.length; lh++) unmarkLiveHide(liveHidden[lh]);
+      }
       var allCells = document.querySelectorAll('[data-testid="cellInnerDiv"]');
       for (var ac = 0; ac < allCells.length; ac++) {
-        filterCell(allCells[ac]);
+        filterCell(allCells[ac], qualityActive);
       }
       hidePageHeaderFallback();
       hideComposeButtonFallback();
@@ -3814,9 +4231,8 @@
       for (var w = 0; w < limit; w++) {
         var n = work[w];
         if (n.getAttribute && n.getAttribute("data-testid") === "cellInnerDiv") {
-          filterCell(n);
+          filterCell(n, qualityActive);
         } else {
-          if (processedCells) processedCells.add(n);
           labelRepostTimes(n);
           hideWhoToFollowBlocks(n);
           hideLiveContentBlocks(n);
@@ -3883,6 +4299,12 @@
   var scheduled = false;
   var observer = new MutationObserver(function (records) {
     for (var i = 0; i < records.length; i++) {
+      if (records[i].type === "attributes") {
+        var t = records[i].target;
+        var cell = t && t.closest && t.closest('[data-testid="cellInnerDiv"]');
+        if (cell) rememberPending(cell);
+        continue;
+      }
       var added = records[i].addedNodes;
       for (var j = 0; j < added.length; j++) queueMutationNode(added[j]);
     }
@@ -3894,6 +4316,8 @@
       observer.observe(document.documentElement || document, {
         childList: true,
         subtree: true,
+        attributes: true,
+        attributeFilter: ["href"],
       });
     } catch (e) {}
   }
@@ -3928,11 +4352,16 @@
   }
 
   function queueMountedCells() {
+    var settings = currentSettings();
+    var qualityActive = isQualityFeedActive(settings);
     var cells = document.querySelectorAll('[data-testid="cellInnerDiv"]');
+    var queued = 0;
     for (var i = 0; i < cells.length; i++) {
-      if (processedCells && processedCells.has(cells[i])) continue;
+      if (!cellNeedsReprocess(cells[i], settings, qualityActive)) continue;
       rememberPending(cells[i]);
+      queued++;
     }
+    return queued;
   }
 
   // X updates the timeline on a 100ms throttle and, while a fling is in
@@ -4004,6 +4433,10 @@
       if (qualityApplyPendingAfterScroll) {
         qualityApplyPendingAfterScroll = false;
         hideQualityPosts(document, true);
+      }
+      if (scrollerNudgePendingAfterScroll) {
+        scrollerNudgePendingAfterScroll = false;
+        nudgeVirtualScroller();
       }
       // The tap snapshot has to survive the open post (its scroller is not
       // the feed) and the pin itself. Replacing it with scrollY here is what

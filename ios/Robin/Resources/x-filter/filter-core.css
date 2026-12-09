@@ -256,10 +256,15 @@ article[data-testid="tweet"].robin-factcheck-pulse {
   }
 }
 
-/* Quality-filtered slop posts: keep cellInnerDiv in layout at 1px so X's
-   VirtualScroller ResizeObserver receives a valid (>0px) height and packs
-   subsequent translateY cells cleanly without blank voids or bogus rects. */
-[data-testid="cellInnerDiv"][data-mt-quality-hide="1"] {
+/* Virtualizer-safe 1px collapse for hidden timeline cells: keep both
+   cellInnerDiv and its direct child wrapper in layout at 1px so X's
+   VirtualScroller ResizeObserver receives a valid (>0px) height regardless
+   of which wrapper it observes, while hiding nested tweet content cleanly.
+   Gate quality-hide with :has(article[data-testid="tweet"]) so a recycled
+   cell hosting X's loading spinner or cursor is never hidden mid-scroll. */
+[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]),
+[data-testid="cellInnerDiv"][data-mt-who-hide="1"],
+[data-testid="cellInnerDiv"][data-mt-live-hide="1"] {
   height: 1px !important;
   min-height: 0 !important;
   max-height: 1px !important;
@@ -270,7 +275,24 @@ article[data-testid="tweet"].robin-factcheck-pulse {
   opacity: 0 !important;
   pointer-events: none !important;
 }
-[data-testid="cellInnerDiv"][data-mt-quality-hide="1"] > * {
+[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]) > *,
+[data-testid="cellInnerDiv"][data-mt-who-hide="1"] > *,
+[data-testid="cellInnerDiv"][data-mt-live-hide="1"] > * {
+  height: 1px !important;
+  min-height: 0 !important;
+  max-height: 1px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]) > * > *,
+[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]) article,
+[data-testid="cellInnerDiv"][data-mt-who-hide="1"] > * > *,
+[data-testid="cellInnerDiv"][data-mt-live-hide="1"] > * > * {
   display: none !important;
 }
 

@@ -38,13 +38,24 @@ function createMockElement(tagName, attrs = {}) {
     },
   };
 
+  let ownText = null;
   const elem = {
     nodeType: 1,
     tagName: tagName.toUpperCase(),
     isConnected: true,
     style,
     childNodes: children,
-    textContent: "",
+    get textContent() {
+      if (ownText !== null) return ownText;
+      let out = "";
+      for (const c of children) {
+        out += c.nodeType === 3 ? c.nodeValue || "" : c.textContent || "";
+      }
+      return out;
+    },
+    set textContent(v) {
+      ownText = v === null || v === undefined ? "" : String(v);
+    },
     get children() {
       return children.filter((c) => c.nodeType === 1);
     },
@@ -304,6 +315,9 @@ function createSandbox(settings, pathname = "/home", sharedSessionMap = null) {
   const bootEvents = [];
   const fetchResolvers = [];
   const docListeners = {};
+  const windowListeners = {};
+  let nextTimerId = 1;
+  const pendingTimers = new Map();
   const sessionMap = sharedSessionMap instanceof Map ? sharedSessionMap : new Map();
 
   class MockXHR {
@@ -407,12 +421,35 @@ function createSandbox(settings, pathname = "/home", sharedSessionMap = null) {
       disconnect() {}
     },
     requestAnimationFrame: (cb) => cb(),
-    setTimeout: (cb, ms) => (ms <= 20 ? cb() : 0),
-    clearTimeout() {},
+    setTimeout: (cb, ms) => {
+      if (ms <= 20) {
+        cb();
+        return 0;
+      }
+      const id = nextTimerId++;
+      pendingTimers.set(id, { cb, ms });
+      return id;
+    },
+    clearTimeout(id) {
+      pendingTimers.delete(id);
+    },
     setInterval: () => 0,
     clearInterval() {},
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener(evt, cb) {
+      windowListeners[evt] = windowListeners[evt] || [];
+      windowListeners[evt].push(cb);
+    },
+    removeEventListener(evt, cb) {
+      if (!windowListeners[evt]) return;
+      windowListeners[evt] = windowListeners[evt].filter((fn) => fn !== cb);
+    },
+    dispatchEvent(ev) {
+      const type = typeof ev === "string" ? ev : ev && ev.type;
+      const evObj = typeof ev === "string" ? { type } : ev;
+      for (const cb of windowListeners[type] || []) {
+        cb(evObj);
+      }
+    },
     scrollY: 0,
     innerHeight: 800,
     innerWidth: 390,
@@ -428,6 +465,14 @@ function createSandbox(settings, pathname = "/home", sharedSessionMap = null) {
   );
   vm.runInNewContext(src, windowObj);
 
+  function flushTimeouts(maxMs = 500) {
+    const entries = Array.from(pendingTimers.entries()).filter(([, t]) => t.ms <= maxMs);
+    for (const [id, t] of entries) {
+      pendingTimers.delete(id);
+      t.cb();
+    }
+  }
+
   return {
     windowObj,
     bodyEl,
@@ -437,6 +482,7 @@ function createSandbox(settings, pathname = "/home", sharedSessionMap = null) {
     bootEvents,
     fetchResolvers,
     sessionMap,
+    flushTimeouts,
   };
 }
 
@@ -1480,11 +1526,14 @@ async function runTests() {
       "utf8"
     );
     assert(
-      cssText.includes('[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]') &&
+      cssText.includes('[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"])') &&
+        cssText.includes('[data-testid="cellInnerDiv"][data-mt-who-hide="1"]') &&
+        cssText.includes('[data-testid="cellInnerDiv"][data-mt-live-hide="1"]') &&
         cssText.includes("height: 1px !important;") &&
-        cssText.includes('[data-testid="cellInnerDiv"][data-mt-quality-hide="1"] > *') &&
+        cssText.includes('[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]) > *') &&
+        cssText.includes('[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]) article') &&
         cssText.includes("display: none !important;"),
-      "filter-core.css must define virtualizer-safe 1px collapse for cellInnerDiv and hide children"
+      "filter-core.css must define virtualizer-safe 1px collapse for cellInnerDiv + direct child and hide nested content"
     );
 
     const scrollEnv = createSandbox({
@@ -1848,6 +1897,340 @@ async function runTests() {
       "Hiding page header tabs must clear data-mt-tab-pad"
     );
     assert.strictEqual(timelineWrap.style.getPropertyValue("padding-top"), "");
+  }
+
+  // 13. Multi-page scrolling & X VirtualScroller DOM recycling
+  {
+    const recEnv = createSandbox({
+      forceFollowing: false,
+      hideForYouTab: false,
+      preferLatest: false,
+      hideWhoToFollow: true,
+      hideLiveContent: true,
+      forYouQualityFilter: "ai",
+    });
+
+    const rafQueue = [];
+    let scrollerUpdates = 0;
+    recEnv.windowObj.scroller = {
+      _update() {
+        scrollerUpdates += 1;
+      },
+    };
+    recEnv.windowObj.requestAnimationFrame = (cb) => rafQueue.push(cb);
+    function flushRaf() {
+      let guard = 0;
+      while (rafQueue.length && guard < 12) {
+        guard += 1;
+        const batch = rafQueue.splice(0, rafQueue.length);
+        for (const fn of batch) fn();
+      }
+    }
+
+    const tablist = createMockElement("div", {
+      "data-testid": "ScrollSnap-List",
+      role: "tablist",
+    });
+    const tabForYou = createMockElement("div", { role: "tab", "aria-selected": "true" });
+    tabForYou.textContent = "For you";
+    const tabFollowing = createMockElement("div", { role: "tab", "aria-selected": "false" });
+    tabFollowing.textContent = "Following";
+    tablist.appendChild(tabForYou);
+    tablist.appendChild(tabFollowing);
+    recEnv.bodyEl.appendChild(tablist);
+
+    const timelineSection = createMockElement("section");
+    recEnv.bodyEl.appendChild(timelineSection);
+
+    function createTweetArticle(handle, id, text) {
+      const article = createMockElement("article", { "data-testid": "tweet" });
+      const link = createMockElement("a", { href: `/${handle}/status/${id}` });
+      const time = createMockElement("time");
+      link.appendChild(time);
+      const textDiv = createMockElement("div", { "data-testid": "tweetText", lang: "en" });
+      textDiv.textContent = text;
+      article.appendChild(link);
+      article.appendChild(textDiv);
+      return article;
+    }
+
+    function replaceCellChildren(cell, newChild) {
+      while (cell.childNodes.length) {
+        cell.childNodes[0].remove();
+      }
+      if (newChild) cell.appendChild(newChild);
+    }
+
+    // Build 4 initial cells on page 1
+    const slot0 = createTweetCell("slop_1", "21001", "This.");
+    slot0.setMockRect({ top: 900, bottom: 1150, left: 0, right: 390, width: 390, height: 250 });
+    const slot1 = createTweetCell("slop_2", "21002", "Facts.");
+    slot1.setMockRect({ top: 1200, bottom: 1450, left: 0, right: 390, width: 390, height: 250 });
+    const slot2 = createTweetCell("good_1", "21003", "Detailed engineering notes on virtual scrolling.");
+    slot2.setMockRect({ top: 1500, bottom: 1750, left: 0, right: 390, width: 390, height: 250 });
+    const slot3 = createTweetCell("good_2", "21004", "Another solid technical writeup about WebKit.");
+    slot3.setMockRect({ top: 1800, bottom: 2050, left: 0, right: 390, width: 390, height: 250 });
+
+    for (const s of [slot0, slot1, slot2, slot3]) timelineSection.appendChild(s);
+
+    async function pushTimelinePage(entries) {
+      const idx = recEnv.fetchResolvers.length;
+      const p = recEnv.windowObj.fetch("https://x.com/i/api/graphql/abc123/HomeTimeline?variables=%7B%7D");
+      recEnv.fetchResolvers[idx].resolve({
+        clone: () => ({
+          text: async () =>
+            JSON.stringify({
+              data: {
+                home: {
+                  home_timeline_urt: {
+                    instructions: [{ entries }],
+                  },
+                },
+              },
+            }),
+        }),
+      });
+      await p;
+      await new Promise((r) => setImmediate(r));
+    }
+
+    await pushTimelinePage([
+      makeGraphQLEntry({ id: "21001", handle: "slop_1", text: "This." }),
+      makeGraphQLEntry({ id: "21002", handle: "slop_2", text: "Facts." }),
+      makeGraphQLEntry({ id: "21003", handle: "good_1", text: "Detailed engineering notes on virtual scrolling." }),
+      makeGraphQLEntry({ id: "21004", handle: "good_2", text: "Another solid technical writeup about WebKit." }),
+    ]);
+
+    recEnv.windowObj.__ROBIN_ON_SETTINGS__();
+    flushRaf();
+    assert(recEnv.bootEvents.length >= 1, "Boot should settle after HomeTimeline + first pass");
+    assert.strictEqual(slot0.getAttribute("data-mt-quality-hide"), "1", "Initial slop slot0 hidden");
+    assert.strictEqual(slot1.getAttribute("data-mt-quality-hide"), "1", "Initial slop slot1 hidden");
+    assert.strictEqual(slot2.getAttribute("data-mt-quality-hide"), null, "Initial good slot2 visible");
+
+    // Pre-populate page 2 verdicts (known good + known slop)
+    await pushTimelinePage([
+      makeGraphQLEntry({ id: "21005", handle: "good_3", text: "Benchmarked memory usage across 200 posts." }),
+      makeGraphQLEntry({ id: "21006", handle: "good_4", text: "Debugging scroll anchoring in Chromium." }),
+      makeGraphQLEntry({ id: "21007", handle: "slop_3", text: "Agreed." }),
+    ]);
+
+    // 13a & 13b & 13c: Scroll down, recycle cells while scrolling (MutationObserver disconnected), then go idle
+    const updatesBeforeRecycle = scrollerUpdates;
+    recEnv.windowObj.scrollY = 1200;
+    recEnv.windowObj.dispatchEvent({ type: "scroll", target: recEnv.document.documentElement });
+
+    // Recycle slot0 (previously quality-hidden) -> GOOD tweet via subtree replacement
+    replaceCellChildren(slot0, createTweetArticle("good_3", "21005", "Benchmarked memory usage across 200 posts."));
+    slot0.setMockRect({ top: 100, bottom: 350, left: 0, right: 390, width: 390, height: 250 });
+
+    // Recycle slot1 (previously quality-hidden) -> GOOD tweet via IN-PLACE href + text mutation
+    const slot1Link = slot1.querySelector('a[href*="/status/"]');
+    slot1Link.setAttribute("href", "/good_4/status/21006");
+    const slot1Text = slot1.querySelector('[data-testid="tweetText"]');
+    slot1Text.textContent = "Debugging scroll anchoring in Chromium.";
+    slot1.setMockRect({ top: 400, bottom: 650, left: 0, right: 390, width: 390, height: 250 });
+
+    // Recycle slot2 (previously visible) -> SLOP tweet below viewport
+    replaceCellChildren(slot2, createTweetArticle("slop_3", "21007", "Agreed."));
+    slot2.setMockRect({ top: 950, bottom: 1200, left: 0, right: 390, width: 390, height: 250 });
+
+    // Recycle slot3 -> first hide as slop, then recycle to loading spinner (no article)
+    slot3.setAttribute("data-mt-quality-hide", "1");
+    slot3.setAttribute("aria-hidden", "true");
+    const spinner = createMockElement("div", { role: "progressbar" });
+    replaceCellChildren(slot3, spinner);
+    slot3.setMockRect({ top: 1250, bottom: 1320, left: 0, right: 390, width: 390, height: 70 });
+
+    // Trigger scroll idle (120ms timer) and flush rAF
+    recEnv.flushTimeouts(200);
+    flushRaf();
+
+    assert.strictEqual(slot0.getAttribute("data-mt-quality-hide"), null, "13a: Recycled hidden cell -> good tweet (subtree swap) must unhide");
+    assert.strictEqual(slot0.getAttribute("data-mt-quality-id"), null, "13a: Stale data-mt-quality-id must be cleared");
+    assert.strictEqual(slot0.getAttribute("aria-hidden"), null, "13a: Stale aria-hidden must be cleared");
+    assert.strictEqual(slot1.getAttribute("data-mt-quality-hide"), null, "13a: Recycled hidden cell -> good tweet (in-place href/text) must unhide");
+    assert.strictEqual(slot1.getAttribute("aria-hidden"), null, "13a: In-place recycled cell must clear aria-hidden");
+    assert.strictEqual(slot2.getAttribute("data-mt-quality-hide"), "1", "13b: Recycled visible cell -> slop tweet below viewport must hide");
+    assert.strictEqual(slot3.getAttribute("data-mt-quality-hide"), null, "13c: Recycled hidden cell -> loading spinner must unhide");
+    assert.strictEqual(slot3.getAttribute("aria-hidden"), null, "13c: Loading spinner must not stay aria-hidden");
+    assert(scrollerUpdates > updatesBeforeRecycle, "13a: Unhiding recycled cell must nudge window.scroller._update()");
+
+    // 13d: Who-to-Follow & Live promo cells use virtualizer-safe attributes (no inline display:none) and unhide when recycled
+    const whoCell = createMockElement("div", { "data-testid": "cellInnerDiv" });
+    const whoH2 = createMockElement("h2");
+    whoH2.textContent = "Who to follow";
+    whoCell.appendChild(whoH2);
+    whoCell.setMockRect({ top: 1400, bottom: 1650, left: 0, right: 390, width: 390, height: 250 });
+
+    const liveCell = createMockElement("div", { "data-testid": "cellInnerDiv" });
+    const spaceCard = createMockElement("div", { "data-testid": "SpaceCard" });
+    spaceCard.textContent = "Live Space happening now";
+    liveCell.appendChild(spaceCard);
+    liveCell.setMockRect({ top: 1700, bottom: 1950, left: 0, right: 390, width: 390, height: 250 });
+
+    timelineSection.appendChild(whoCell);
+    timelineSection.appendChild(liveCell);
+    recEnv.windowObj.dispatchEvent({ type: "scroll", target: recEnv.document.documentElement });
+    recEnv.flushTimeouts(200);
+    flushRaf();
+
+    assert.strictEqual(whoCell.getAttribute("data-mt-who-hide"), "1", "13d: Who to follow cell must use data-mt-who-hide=1");
+    assert.strictEqual(whoCell.style.display, "", "13d: Who to follow cell must not set inline display:none");
+    assert.strictEqual(liveCell.getAttribute("data-mt-live-hide"), "1", "13d: Live promo cell must use data-mt-live-hide=1");
+    assert.strictEqual(liveCell.style.display, "", "13d: Live promo cell must not set inline display:none");
+    assert.strictEqual(timelineSection.style.display, "", "13d: Parent <section> containing tweets must NEVER be hidden");
+
+    // Recycle both whoCell and liveCell to normal tweets during scroll
+    recEnv.windowObj.dispatchEvent({ type: "scroll", target: recEnv.document.documentElement });
+    replaceCellChildren(whoCell, createTweetArticle("good_5", "21008", "Normal tweet replacing Who to follow."));
+    replaceCellChildren(liveCell, createTweetArticle("good_6", "21009", "Normal tweet replacing Live Space."));
+    recEnv.flushTimeouts(200);
+    flushRaf();
+
+    assert.strictEqual(whoCell.getAttribute("data-mt-who-hide"), null, "13d: Recycled Who-to-follow cell -> normal tweet must unhide");
+    assert.strictEqual(whoCell.getAttribute("aria-hidden"), null);
+    assert.strictEqual(liveCell.getAttribute("data-mt-live-hide"), null, "13d: Recycled Live promo cell -> normal tweet must unhide");
+    assert.strictEqual(liveCell.getAttribute("aria-hidden"), null);
+
+    // 13e: 20-page continuous scroll + fixed 10-slot cell pool recycling stress test
+    while (timelineSection.childNodes.length) {
+      timelineSection.childNodes[0].remove();
+    }
+    const pool = [];
+    for (let s = 0; s < 10; s++) {
+      const c = createMockElement("div", { "data-testid": "cellInnerDiv" });
+      timelineSection.appendChild(c);
+      pool.push(c);
+    }
+
+    for (let page = 1; page <= 20; page++) {
+      const pageEntries = [];
+      const expectedKinds = [];
+      for (let slot = 0; slot < 10; slot++) {
+        const seq = (page - 1) * 10 + slot;
+        const id = String(30000 + seq);
+        let kind;
+        if (slot === 9) kind = "spinner";
+        else if (slot % 4 === 1) kind = "slop";
+        else if (slot === 6 && page % 2 === 0) kind = "who";
+        else if (slot === 7 && page % 3 === 0) kind = "live";
+        else kind = "good";
+        expectedKinds.push({ slot, id, kind });
+
+        if (kind === "slop") {
+          pageEntries.push(makeGraphQLEntry({ id, handle: `slop_u${seq}`, text: "This." }));
+        } else if (kind === "good") {
+          pageEntries.push(
+            makeGraphQLEntry({
+              id,
+              handle: `good_u${seq}`,
+              text: `Detailed architecture analysis #${seq} on virtual list rendering.`,
+            })
+          );
+        }
+      }
+
+      await pushTimelinePage(pageEntries);
+      recEnv.windowObj.scrollY = page * 1600;
+      recEnv.windowObj.dispatchEvent({ type: "scroll", target: recEnv.document.documentElement });
+
+      for (const item of expectedKinds) {
+        const cell = pool[item.slot];
+        // Place all pool items below viewport (or spinner at bottom) so slop deterministically collapses
+        const top = 900 + item.slot * 260;
+        cell.setMockRect({ top, bottom: top + 240, left: 0, right: 390, width: 390, height: 240 });
+        if (item.kind === "spinner") {
+          replaceCellChildren(cell, createMockElement("div", { role: "progressbar" }));
+        } else if (item.kind === "who") {
+          const h = createMockElement("h2");
+          h.textContent = "Who to follow";
+          replaceCellChildren(cell, h);
+        } else if (item.kind === "live") {
+          const spEl = createMockElement("div", { "data-testid": "SpaceCard" });
+          spEl.textContent = "Live Space";
+          replaceCellChildren(cell, spEl);
+        } else if (item.kind === "slop") {
+          replaceCellChildren(cell, createTweetArticle(`slop_u${(page - 1) * 10 + item.slot}`, item.id, "This."));
+        } else {
+          const seq = (page - 1) * 10 + item.slot;
+          replaceCellChildren(
+            cell,
+            createTweetArticle(
+              `good_u${seq}`,
+              item.id,
+              `Detailed architecture analysis #${seq} on virtual list rendering.`
+            )
+          );
+        }
+      }
+
+      recEnv.flushTimeouts(200);
+      flushRaf();
+
+      for (const item of expectedKinds) {
+        const cell = pool[item.slot];
+        if (item.kind === "good" || item.kind === "spinner") {
+          assert.strictEqual(cell.getAttribute("data-mt-quality-hide"), null, `13e p${page}s${item.slot}: good/spinner must not have quality-hide`);
+          assert.strictEqual(cell.getAttribute("data-mt-who-hide"), null, `13e p${page}s${item.slot}: good/spinner must not have who-hide`);
+          assert.strictEqual(cell.getAttribute("data-mt-live-hide"), null, `13e p${page}s${item.slot}: good/spinner must not have live-hide`);
+          assert.strictEqual(cell.style.display, "", `13e p${page}s${item.slot}: good/spinner must not have display:none`);
+        } else if (item.kind === "slop") {
+          assert.strictEqual(cell.getAttribute("data-mt-quality-hide"), "1", `13e p${page}s${item.slot}: slop must collapse`);
+        } else if (item.kind === "who") {
+          assert.strictEqual(cell.getAttribute("data-mt-who-hide"), "1", `13e p${page}s${item.slot}: who must hide`);
+        } else if (item.kind === "live") {
+          assert.strictEqual(cell.getAttribute("data-mt-live-hide"), "1", `13e p${page}s${item.slot}: live must hide`);
+        }
+      }
+      assert.strictEqual(timelineSection.style.display, "", `13e p${page}: timeline section must remain visible`);
+    }
+
+    // 13f: nudgeVirtualScroller interrupted by active scroll retries when scroll goes idle
+    const updatesBeforeInterrupt = scrollerUpdates;
+    const interruptCell = pool[0];
+    // Queue a nudge (schedules rAF), then immediately start scrolling before rAF runs
+    interruptCell.removeAttribute("data-mt-quality-hide");
+    replaceCellChildren(interruptCell, createTweetArticle("slop_u_int", "40001", "This."));
+    interruptCell.setMockRect({ top: 950, bottom: 1200, left: 0, right: 390, width: 390, height: 250 });
+    await pushTimelinePage([makeGraphQLEntry({ id: "40001", handle: "slop_u_int", text: "This." })]);
+    // Ensure a rAF is pending from markQualityHide's nudgeVirtualScroller
+    recEnv.windowObj.dispatchEvent({ type: "scroll", target: recEnv.document.documentElement });
+    // Flush rAF while scrolling === true -> sets scrollerNudgePendingAfterScroll = true
+    flushRaf();
+    assert.strictEqual(scrollerUpdates, updatesBeforeInterrupt, "13f: Nudge must defer while scrolling=true");
+    // Now go idle -> should fire deferred nudgeVirtualScroller()
+    recEnv.flushTimeouts(200);
+    flushRaf();
+    assert(scrollerUpdates > updatesBeforeInterrupt, "13f: Deferred nudge must execute once scroll goes idle");
+
+    // 13g: Stray HomeLatestTimeline while on non-Following /home tab does not reset qualityCurrentFeedHiddenIds
+    const countBeforeStray = recEnv.qualityStatuses[recEnv.qualityStatuses.length - 1].count;
+    assert(countBeforeStray > 0, "13g: Expected non-zero quality hidden count before stray HomeLatestTimeline");
+    const strayP = recEnv.windowObj.fetch(
+      "https://x.com/i/api/graphql/abc123/HomeLatestTimeline?variables=%7B%22enableRanking%22%3Afalse%7D"
+    );
+    const strayIdx = recEnv.fetchResolvers.length - 1;
+    recEnv.fetchResolvers[strayIdx].resolve({
+      clone: () => ({
+        text: async () =>
+          JSON.stringify({
+            data: { home: { home_timeline_urt: { instructions: [{ entries: [] }] } } },
+          }),
+      }),
+    });
+    await strayP;
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(
+      recEnv.windowObj.__ROBIN_QUALITY_FEED_ACTIVE__,
+      true,
+      "13g: Stray HomeLatestTimeline on For You tab must not deactivate quality filter"
+    );
+    assert.strictEqual(
+      recEnv.qualityStatuses[recEnv.qualityStatuses.length - 1].count,
+      countBeforeStray,
+      "13g: Stray HomeLatestTimeline on For You tab must not wipe hidden post count"
+    );
   }
 
   console.log("ALL FOR YOU QUALITY FILTER TESTS PASSED!");
