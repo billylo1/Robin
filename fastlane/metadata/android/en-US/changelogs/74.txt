@@ -1,0 +1,1 @@
+Strengthened ad and promoted post filtering across timelines, replies, and search so sponsored posts are reliably blocked.

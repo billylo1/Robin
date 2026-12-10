@@ -264,7 +264,10 @@ article[data-testid="tweet"].robin-factcheck-pulse {
    cell hosting X's loading spinner or cursor is never hidden mid-scroll. */
 [data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]),
 [data-testid="cellInnerDiv"][data-mt-who-hide="1"],
-[data-testid="cellInnerDiv"][data-mt-live-hide="1"] {
+[data-testid="cellInnerDiv"][data-mt-live-hide="1"],
+[data-testid="cellInnerDiv"][data-mt-ad-hide="1"],
+[data-testid="cellInnerDiv"]:has([data-testid="placementTracking"] article),
+[data-testid="cellInnerDiv"]:has([data-testid$="-impression-pixel"]) {
   height: 1px !important;
   min-height: 0 !important;
   max-height: 1px !important;
@@ -277,7 +280,10 @@ article[data-testid="tweet"].robin-factcheck-pulse {
 }
 [data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]) > *,
 [data-testid="cellInnerDiv"][data-mt-who-hide="1"] > *,
-[data-testid="cellInnerDiv"][data-mt-live-hide="1"] > * {
+[data-testid="cellInnerDiv"][data-mt-live-hide="1"] > *,
+[data-testid="cellInnerDiv"][data-mt-ad-hide="1"] > *,
+[data-testid="cellInnerDiv"]:has([data-testid="placementTracking"] article) > *,
+[data-testid="cellInnerDiv"]:has([data-testid$="-impression-pixel"]) > * {
   height: 1px !important;
   min-height: 0 !important;
   max-height: 1px !important;
@@ -292,7 +298,13 @@ article[data-testid="tweet"].robin-factcheck-pulse {
 [data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]) > * > *,
 [data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]) article,
 [data-testid="cellInnerDiv"][data-mt-who-hide="1"] > * > *,
-[data-testid="cellInnerDiv"][data-mt-live-hide="1"] > * > * {
+[data-testid="cellInnerDiv"][data-mt-live-hide="1"] > * > *,
+[data-testid="cellInnerDiv"][data-mt-ad-hide="1"] > * > *,
+[data-testid="cellInnerDiv"][data-mt-ad-hide="1"] article,
+[data-testid="cellInnerDiv"]:has([data-testid="placementTracking"] article) > * > *,
+[data-testid="cellInnerDiv"]:has([data-testid="placementTracking"] article) article,
+[data-testid="cellInnerDiv"]:has([data-testid$="-impression-pixel"]) > * > *,
+[data-testid="cellInnerDiv"]:has([data-testid$="-impression-pixel"]) article {
   display: none !important;
 }
 

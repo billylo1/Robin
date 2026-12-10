@@ -41,7 +41,54 @@
   var homeResponseSeen = false;
   var HOME_OP_RE = /\/graphql\/[^/]+\/(HomeLatestTimeline|HomeTimeline)\b/;
   var QUALITY_TIMELINE_OP_RE = /\/graphql\/[^/]+\/(HomeLatestTimeline|HomeTimeline|GenericTimelineById|ListLatestTweetsTimeline|CommunityTweetsTimeline|TopicTimeline)\b/;
+  var GRAPHQL_URL_RE = /\/graphql\/[^/]+\/[A-Za-z0-9_]+/;
   window.__ROBIN_QUALITY_FEED_ACTIVE__ = false;
+
+  // Bounded cache of promoted tweet IDs seen in GraphQL responses so DOM
+  // cells are still caught even if X strips placementTracking / badges.
+  var PROMOTED_CACHE_MAX = 2000;
+  var promotedTweetIds = {};
+  var promotedTweetIdOrder = [];
+
+  function isGraphQLUrl(url) {
+    return GRAPHQL_URL_RE.test(String(url || ""));
+  }
+  function rememberPromotedId(id) {
+    if (!id) return;
+    var key = String(id);
+    if (promotedTweetIds[key]) return;
+    promotedTweetIds[key] = true;
+    promotedTweetIdOrder.push(key);
+    while (promotedTweetIdOrder.length > PROMOTED_CACHE_MAX) {
+      var oldest = promotedTweetIdOrder.shift();
+      if (oldest) delete promotedTweetIds[oldest];
+    }
+  }
+  function textMayContainPromoted(text) {
+    if (typeof text !== "string" || !text) return false;
+    return (
+      text.indexOf("promotedMetadata") !== -1 ||
+      text.indexOf("promoted_metadata") !== -1 ||
+      text.indexOf("promoted-tweet") !== -1 ||
+      text.indexOf("promotedTweet") !== -1 ||
+      text.indexOf("TimelinePromotedTweet") !== -1 ||
+      text.indexOf('"promoted_tweet"') !== -1 ||
+      text.indexOf('"Promoted"') !== -1
+    );
+  }
+  function isPromotedEntryId(entryId) {
+    return (
+      typeof entryId === "string" &&
+      /^(?:promoted[-_]|promotedTweet[-_])/i.test(entryId)
+    );
+  }
+  function shouldHidePromotedNow() {
+    if (typeof currentSettings === "function") {
+      return currentSettings().hidePromoted !== false;
+    }
+    var raw = window.__ROBIN_SETTINGS__;
+    return !raw || raw.hidePromoted !== false;
+  }
 
   function homeOpOf(url) {
     var m = HOME_OP_RE.exec(String(url || ""));
@@ -75,6 +122,237 @@
   var hasRepostTimes = false;
   function unwrapTweet(r) {
     return r && r.tweet ? r.tweet : r;
+  }
+  function isPromotedItemContent(ic) {
+    if (!ic || typeof ic !== "object") return false;
+    if (ic.promotedMetadata || ic.promoted_metadata) return true;
+    if (ic.tweetDisplayType === "Promoted" || ic.tweet_display_type === "Promoted") {
+      return true;
+    }
+    if (
+      ic.itemType === "TimelinePromotedTweet" ||
+      ic.__typename === "TimelinePromotedTweet"
+    ) {
+      return true;
+    }
+    var tr = ic.tweet_results;
+    if (tr && (tr.promotedMetadata || tr.promoted_metadata)) return true;
+    var t = unwrapTweet(tr && tr.result);
+    if (t && (t.promotedMetadata || t.promoted_metadata)) return true;
+    return false;
+  }
+  function isPromotedEntry(entry) {
+    if (!entry || typeof entry !== "object") return false;
+    if (isPromotedEntryId(entry.entryId)) return true;
+    var c = entry.content;
+    if (!c || typeof c !== "object") return false;
+    if (c.cursorType) return false;
+    if (c.promotedMetadata || c.promoted_metadata) return true;
+    if (isPromotedItemContent(c.itemContent) || isPromotedItemContent(c.content)) {
+      return true;
+    }
+    var cei = c.clientEventInfo;
+    if (
+      cei &&
+      (cei.component === "promoted_tweet" ||
+        (cei.details &&
+          cei.details.timelinesDetails &&
+          cei.details.timelinesDetails.injectionType === "Promoted"))
+    ) {
+      return true;
+    }
+    return false;
+  }
+  function isPromotedModuleItem(modItem) {
+    if (!modItem || typeof modItem !== "object") return false;
+    if (isPromotedEntryId(modItem.entryId)) return true;
+    var item = modItem.item;
+    if (!item || typeof item !== "object") return false;
+    if (item.promotedMetadata || item.promoted_metadata) return true;
+    if (
+      isPromotedItemContent(item.itemContent) ||
+      isPromotedItemContent(item.content)
+    ) {
+      return true;
+    }
+    if (item.clientEventInfo && item.clientEventInfo.component === "promoted_tweet") {
+      return true;
+    }
+    return false;
+  }
+  function recordPromotedIdsFromItemContent(ic) {
+    if (!ic || typeof ic !== "object") return;
+    var r = unwrapTweet(ic.tweet_results && ic.tweet_results.result);
+    if (!r) return;
+    if (r.rest_id) rememberPromotedId(r.rest_id);
+    var rt = unwrapTweet(
+      r.legacy &&
+        r.legacy.retweeted_status_result &&
+        r.legacy.retweeted_status_result.result
+    );
+    if (rt && rt.rest_id) rememberPromotedId(rt.rest_id);
+  }
+  function recordPromotedIdsFromEntry(entry) {
+    var c = entry && entry.content;
+    if (!c || typeof c !== "object") return;
+    if (c.itemContent) recordPromotedIdsFromItemContent(c.itemContent);
+    if (c.content) recordPromotedIdsFromItemContent(c.content);
+    var items = c.items;
+    if (Array.isArray(items)) {
+      for (var i = 0; i < items.length; i++) {
+        var it = items[i] && items[i].item;
+        if (!it) continue;
+        if (it.itemContent) recordPromotedIdsFromItemContent(it.itemContent);
+        if (it.content) recordPromotedIdsFromItemContent(it.content);
+      }
+    }
+  }
+  function prunePromotedInInstructions(instructions, shouldPrune) {
+    var modified = false;
+    var found = 0;
+    var nextIns = [];
+    for (var i = 0; i < instructions.length; i++) {
+      var ins = instructions[i];
+      if (!ins || typeof ins !== "object") {
+        nextIns.push(ins);
+        continue;
+      }
+      var dropIns = false;
+      if (Array.isArray(ins.entries)) {
+        var es = ins.entries;
+        var nextEntries = [];
+        var entriesChanged = false;
+        for (var k = 0; k < es.length; k++) {
+          var entry = es[k];
+          if (isPromotedEntry(entry)) {
+            found++;
+            recordPromotedIdsFromEntry(entry);
+            if (shouldPrune) {
+              entriesChanged = true;
+              continue;
+            }
+          } else if (entry && entry.content && Array.isArray(entry.content.items)) {
+            var origItems = entry.content.items;
+            var keptItems = [];
+            var itemsChanged = false;
+            for (var n = 0; n < origItems.length; n++) {
+              var modItem = origItems[n];
+              if (isPromotedModuleItem(modItem)) {
+                found++;
+                var mic =
+                  modItem.item && (modItem.item.itemContent || modItem.item.content);
+                if (mic) recordPromotedIdsFromItemContent(mic);
+                if (shouldPrune) {
+                  itemsChanged = true;
+                  continue;
+                }
+              }
+              keptItems.push(modItem);
+            }
+            if (shouldPrune && origItems.length > 0 && keptItems.length === 0) {
+              entriesChanged = true;
+              continue;
+            }
+            if (itemsChanged) {
+              entry.content.items = keptItems;
+              entriesChanged = true;
+            }
+          }
+          nextEntries.push(entry);
+        }
+        if (entriesChanged) {
+          ins.entries = nextEntries;
+          modified = true;
+        }
+      }
+      if (ins.entry && isPromotedEntry(ins.entry)) {
+        found++;
+        recordPromotedIdsFromEntry(ins.entry);
+        if (shouldPrune && ins.type === "TimelineAddEntry") {
+          dropIns = true;
+          modified = true;
+        }
+      }
+      if (Array.isArray(ins.moduleItems)) {
+        var origMod = ins.moduleItems;
+        var keptMod = [];
+        var modChanged = false;
+        for (var m = 0; m < origMod.length; m++) {
+          var mi = origMod[m];
+          if (isPromotedModuleItem(mi)) {
+            found++;
+            var mic2 = mi.item && (mi.item.itemContent || mi.item.content);
+            if (mic2) recordPromotedIdsFromItemContent(mic2);
+            if (shouldPrune) {
+              modChanged = true;
+              continue;
+            }
+          }
+          keptMod.push(mi);
+        }
+        if (modChanged) {
+          ins.moduleItems = keptMod;
+          modified = true;
+        }
+      }
+      if (!dropIns) nextIns.push(ins);
+    }
+    if (nextIns.length !== instructions.length) {
+      instructions.length = 0;
+      for (var j = 0; j < nextIns.length; j++) instructions.push(nextIns[j]);
+      modified = true;
+    }
+    return { modified: modified, found: found };
+  }
+  function prunePromotedInParsedGraphQL(parsed, shouldPrune) {
+    var totalFound = 0;
+    var anyModified = false;
+    function walk(obj, depth) {
+      if (!obj || typeof obj !== "object" || depth > 10) return;
+      if (Array.isArray(obj)) {
+        for (var a = 0; a < obj.length; a++) {
+          walk(obj[a], depth + 1);
+        }
+        return;
+      }
+      if (Array.isArray(obj.instructions)) {
+        var res = prunePromotedInInstructions(obj.instructions, shouldPrune);
+        totalFound += res.found;
+        if (res.modified) anyModified = true;
+      }
+      var keys = Object.keys(obj);
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        if (k === "instructions") continue;
+        var v = obj[k];
+        if (v && typeof v === "object") walk(v, depth + 1);
+      }
+    }
+    if (parsed && parsed.data) walk(parsed.data, 0);
+    return { modified: anyModified, found: totalFound };
+  }
+  function processPromotedGraphQLText(text, shouldPrune) {
+    var out = { text: text, parsed: null, modified: false, found: 0 };
+    if (typeof text !== "string" || !text || !textMayContainPromoted(text)) {
+      return out;
+    }
+    try {
+      var parsed = JSON.parse(text);
+      var res = prunePromotedInParsedGraphQL(parsed, shouldPrune);
+      out.parsed = parsed;
+      out.found = res.found;
+      if (res.modified) {
+        out.text = JSON.stringify(parsed);
+        out.modified = true;
+      }
+      if (res.found > 0) {
+        if (typeof hidePromotedPosts === "function") {
+          hidePromotedPosts(document);
+        }
+        if (typeof schedule === "function") schedule();
+      }
+    } catch (e) {}
+    return out;
   }
   function collectRepost(itemContent) {
     var r = unwrapTweet(
@@ -171,19 +449,106 @@
   }
 
   try {
+    var origRespTextDesc = Object.getOwnPropertyDescriptor(
+      XMLHttpRequest.prototype,
+      "responseText"
+    );
+    var origRespDesc = Object.getOwnPropertyDescriptor(
+      XMLHttpRequest.prototype,
+      "response"
+    );
+    var hasProtoXhrGetters = Boolean(
+      origRespTextDesc &&
+        typeof origRespTextDesc.get === "function" &&
+        origRespDesc &&
+        typeof origRespDesc.get === "function"
+    );
+    function ensureXhrPruned(xhr) {
+      if (xhr.__mtPromotedProcessed) return;
+      xhr.__mtPromotedProcessed = true;
+      try {
+        var rType = xhr.responseType || "";
+        var shouldPrune = shouldHidePromotedNow();
+        if (rType === "" || rType === "text") {
+          var rawText = origRespTextDesc.get.call(xhr);
+          if (typeof rawText === "string") {
+            var out = processPromotedGraphQLText(rawText, shouldPrune);
+            if (out.modified) xhr.__mtPrunedText = out.text;
+          }
+        } else if (rType === "json") {
+          var rawJson = origRespDesc.get.call(xhr);
+          if (rawJson && typeof rawJson === "object") {
+            var res = prunePromotedInParsedGraphQL(rawJson, shouldPrune);
+            if (res.modified) xhr.__mtPrunedJson = rawJson;
+            if (res.found > 0) {
+              if (typeof hidePromotedPosts === "function") {
+                hidePromotedPosts(document);
+              }
+              if (typeof schedule === "function") schedule();
+            }
+          }
+        }
+      } catch (eXhr) {}
+    }
     var origOpen = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function (method, url) {
       var op = homeOpOf(url);
       var qOp = qualityTimelineOpOf(url);
+      var isGql = isGraphQLUrl(url);
       this.__mtHomeOp = op;
       this.__mtHomeUrl = url;
       this.__mtQualityOp = qOp;
-      if (op || qOp) {
+      this.__mtGraphQL = isGql;
+      this.__mtPromotedProcessed = false;
+      this.__mtPrunedText = null;
+      this.__mtPrunedJson = null;
+      if (hasProtoXhrGetters && !this.__mtRespHooked) {
+        this.__mtRespHooked = true;
+        var xhrRef = this;
+        try {
+          Object.defineProperty(xhrRef, "responseText", {
+            configurable: true,
+            get: function () {
+              if (xhrRef.__mtGraphQL && xhrRef.readyState === 4) {
+                ensureXhrPruned(xhrRef);
+              }
+              if (xhrRef.__mtPrunedText !== null) return xhrRef.__mtPrunedText;
+              return origRespTextDesc.get.call(xhrRef);
+            },
+          });
+          Object.defineProperty(xhrRef, "response", {
+            configurable: true,
+            get: function () {
+              if (xhrRef.__mtGraphQL && xhrRef.readyState === 4) {
+                ensureXhrPruned(xhrRef);
+              }
+              var rType = xhrRef.responseType || "";
+              if ((rType === "" || rType === "text") && xhrRef.__mtPrunedText !== null) {
+                return xhrRef.__mtPrunedText;
+              }
+              if (rType === "json" && xhrRef.__mtPrunedJson !== null) {
+                return xhrRef.__mtPrunedJson;
+              }
+              return origRespDesc.get.call(xhrRef);
+            },
+          });
+        } catch (eDef) {}
+      }
+      if (!this.__mtLoadHooked && (op || qOp || isGql)) {
+        this.__mtLoadHooked = true;
         var xhr = this;
         xhr.addEventListener("load", function () {
           if (xhr.__mtHomeOp) {
             noteHomeRequest(xhr.__mtHomeOp, xhr.__mtHomeUrl, xhr.__mtHomeBody);
             homeResponseSeen = true;
+          }
+          if (
+            xhr.__mtGraphQL &&
+            !xhr.__mtPromotedProcessed &&
+            typeof xhr.responseText === "string"
+          ) {
+            xhr.__mtPromotedProcessed = true;
+            processPromotedGraphQLText(xhr.responseText, shouldHidePromotedNow());
           }
           if (typeof xhr.responseText === "string" && xhr.__mtQualityOp) {
             collectHomeTimelineData(xhr.__mtQualityOp, xhr.responseText);
@@ -204,19 +569,69 @@
         var url = typeof input === "string" ? input : input && input.url;
         var op = homeOpOf(url);
         var qOp = qualityTimelineOpOf(url);
-        if (op || qOp) {
-          var body = init && init.body;
-          p.then(function (res) {
-            if (op) {
-              noteHomeRequest(op, url, body);
-              homeResponseSeen = true;
-            }
-            return res.clone().text().then(function (txt) {
-              if (qOp) collectHomeTimelineData(qOp, txt);
+        var isGql = isGraphQLUrl(url);
+        if (!op && !qOp && !isGql) return p;
+        var body = init && init.body;
+        return p.then(function (res) {
+          if (op) {
+            noteHomeRequest(op, url, body);
+            homeResponseSeen = true;
+          }
+          if (!res || typeof res.clone !== "function") return res;
+          return res
+            .clone()
+            .text()
+            .then(function (txt) {
+              var out = isGql
+                ? processPromotedGraphQLText(txt, shouldHidePromotedNow())
+                : { text: txt, modified: false };
+              if (qOp) collectHomeTimelineData(qOp, out.text);
+              if (!out.modified) return res;
+              if (typeof Response === "function" && res instanceof Response) {
+                var headers =
+                  typeof Headers === "function" ? new Headers(res.headers) : res.headers;
+                if (headers && typeof headers.delete === "function") {
+                  headers.delete("content-length");
+                  headers.delete("content-encoding");
+                }
+                var nextRes = new Response(out.text, {
+                  status: res.status,
+                  statusText: res.statusText,
+                  headers: headers,
+                });
+                try {
+                  if (res.url) {
+                    Object.defineProperty(nextRes, "url", { value: res.url });
+                  }
+                } catch (eUrl) {}
+                return nextRes;
+              }
+              if (typeof res.text === "function" || typeof res.json === "function") {
+                return {
+                  ok: res.ok !== undefined ? res.ok : true,
+                  status: res.status !== undefined ? res.status : 200,
+                  statusText: res.statusText || "",
+                  headers: res.headers,
+                  url: res.url || "",
+                  type: res.type,
+                  redirected: res.redirected,
+                  text: function () {
+                    return Promise.resolve(out.text);
+                  },
+                  json: function () {
+                    return Promise.resolve(JSON.parse(out.text));
+                  },
+                  clone: function () {
+                    return this;
+                  },
+                };
+              }
+              return res;
+            })
+            .catch(function () {
+              return res;
             });
-          }).catch(function () {});
-        }
-        return p;
+        });
       };
     }
   } catch (e) {}
@@ -1787,16 +2202,20 @@
       s.textContent =
         '[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]),' +
         '[data-testid="cellInnerDiv"][data-mt-who-hide="1"],' +
-        '[data-testid="cellInnerDiv"][data-mt-live-hide="1"]' +
+        '[data-testid="cellInnerDiv"][data-mt-live-hide="1"],' +
+        '[data-testid="cellInnerDiv"][data-mt-ad-hide="1"]' +
         "{height:1px !important;min-height:0 !important;max-height:1px !important;padding:0 !important;margin:0 !important;border:0 !important;overflow:hidden !important;opacity:0 !important;pointer-events:none !important;}" +
         '[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]) > *,' +
         '[data-testid="cellInnerDiv"][data-mt-who-hide="1"] > *,' +
-        '[data-testid="cellInnerDiv"][data-mt-live-hide="1"] > *' +
+        '[data-testid="cellInnerDiv"][data-mt-live-hide="1"] > *,' +
+        '[data-testid="cellInnerDiv"][data-mt-ad-hide="1"] > *' +
         "{height:1px !important;min-height:0 !important;max-height:1px !important;padding:0 !important;margin:0 !important;border:0 !important;overflow:hidden !important;visibility:hidden !important;opacity:0 !important;pointer-events:none !important;}" +
         '[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]) > * > *,' +
         '[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]) article,' +
         '[data-testid="cellInnerDiv"][data-mt-who-hide="1"] > * > *,' +
-        '[data-testid="cellInnerDiv"][data-mt-live-hide="1"] > * > *' +
+        '[data-testid="cellInnerDiv"][data-mt-live-hide="1"] > * > *,' +
+        '[data-testid="cellInnerDiv"][data-mt-ad-hide="1"] > * > *,' +
+        '[data-testid="cellInnerDiv"][data-mt-ad-hide="1"] article' +
         "{display:none !important;}";
       var parent = document.head || document.documentElement;
       if (parent && parent.appendChild) parent.appendChild(s);
@@ -1849,7 +2268,8 @@
     var hidden =
       el.getAttribute("data-mt-quality-hide") === "1" ||
       el.getAttribute("data-mt-who-hide") === "1" ||
-      el.getAttribute("data-mt-live-hide") === "1";
+      el.getAttribute("data-mt-live-hide") === "1" ||
+      el.getAttribute("data-mt-ad-hide") === "1";
     if (hidden) el.setAttribute("aria-hidden", "true");
     else el.removeAttribute("aria-hidden");
   }
@@ -1890,6 +2310,294 @@
     syncCellAriaHidden(el);
     updateCellHideDisplay(el);
     nudgeVirtualScroller();
+  }
+
+  function markAdHide(el) {
+    if (!el) return;
+    var wasHidden = el.getAttribute("data-mt-ad-hide") === "1";
+    ensureQualityCssActive();
+    el.setAttribute("data-mt-ad-hide", "1");
+    syncCellAriaHidden(el);
+    updateCellHideDisplay(el);
+    if (!wasHidden) nudgeVirtualScroller();
+  }
+
+  function unmarkAdHide(el) {
+    if (!el || !el.removeAttribute) return;
+    if (el.getAttribute("data-mt-ad-hide") !== "1") return;
+    el.removeAttribute("data-mt-ad-hide");
+    syncCellAriaHidden(el);
+    updateCellHideDisplay(el);
+    nudgeVirtualScroller();
+  }
+
+  var RE_AD_BADGE_EXACT =
+    /^(?:ad|promoted|sponsored|boosted|プロモーション|広告|anuncio|publicidad|sponsoris[ée]|gesponsert|sponsorizzato|promovido|реклама|광고|推廣|推广|廣告|广告|promowane|uitgelicht|sponsorlu|annonce|annons|mainos)$/i;
+  var RE_AD_FOOTER_EXACT =
+    /^(?:promoted(?:\s+by\s+.{1,60})?|sponsored(?:\s+by\s+.{1,60})?|ad|promoted\s+post|プロモーション|プロモポスト|広告|anuncio|publicidad|sponsoris[ée]|gesponsert|sponsorizzato|promovido|реклама|광고)$/i;
+  var RE_NON_ARTICLE_PROMOTED_HEADING =
+    /^(?:Promoted Post|Promowany Post|Post promovat|プロモポスト)$/i;
+
+  function normalizeAdLabelText(s) {
+    return String(s || "")
+      .replace(/[\u200B-\u200D\uFEFF]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function previousSiblingEl(el) {
+    if (!el) return null;
+    if (el.previousElementSibling !== undefined) return el.previousElementSibling;
+    var p = el.parentElement;
+    if (!p || !p.children) return null;
+    var kids = p.children;
+    for (var i = 1; i < kids.length; i++) {
+      if (kids[i] === el) return kids[i - 1];
+    }
+    return null;
+  }
+
+  function elementOwnedByArticle(el, articleEl) {
+    if (!el || !articleEl) return false;
+    var cur = el;
+    while (cur && cur !== articleEl) {
+      if (cur.getAttribute && cur.getAttribute("data-testid") === "quoteTweet") {
+        return false;
+      }
+      if (cur.tagName === "ARTICLE" && cur !== el) return false;
+      cur = cur.parentElement;
+    }
+    return cur === articleEl;
+  }
+
+  function hasSiblingAdBadgeNear(anchor, articleEl) {
+    var cur = anchor;
+    for (var depth = 0; depth < 3 && cur && cur.parentElement; depth++) {
+      var parent = cur.parentElement;
+      if (parent === articleEl) break;
+      if (parent.querySelector && parent.querySelector('[data-testid="tweetText"]')) {
+        break;
+      }
+      var siblings = parent.children || [];
+      for (var i = 0; i < siblings.length; i++) {
+        var sib = siblings[i];
+        if (sib === cur) continue;
+        if (
+          sib.querySelector &&
+          (sib.querySelector('[data-testid="User-Name"]') ||
+            sib.querySelector('[data-testid="tweetText"]') ||
+            sib.querySelector('[data-testid="caret"]') ||
+            sib.querySelector('[data-testid="quoteTweet"]'))
+        ) {
+          continue;
+        }
+        var txt = normalizeAdLabelText(sib.textContent);
+        if (txt && RE_AD_BADGE_EXACT.test(txt)) return true;
+      }
+      cur = parent;
+    }
+    return false;
+  }
+
+  function propsLookPromoted(p) {
+    if (!p || typeof p !== "object") return false;
+    if (p.promotedMetadata || p.promoted_metadata || p.isPromoted === true) {
+      return true;
+    }
+    if (p.promotion && p.promotion.type === "promoted") return true;
+    if (
+      p.item &&
+      (p.item.promotedMetadata ||
+        p.item.promoted_metadata ||
+        (p.item.content &&
+          p.item.content.itemContent &&
+          p.item.content.itemContent.promotedMetadata))
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  function articleHasPromotedFiber(articleEl, cell) {
+    if (!articleEl) return false;
+    try {
+      var keys = Object.keys(articleEl);
+      var fiberKey = "";
+      var propsKey = "";
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        if (!fiberKey && (k.indexOf("__reactFiber$") === 0 || k.indexOf("__reactInternalInstance$") === 0)) {
+          fiberKey = k;
+        } else if (!propsKey && k.indexOf("__reactProps$") === 0) {
+          propsKey = k;
+        }
+      }
+      if (propsKey && propsLookPromoted(articleEl[propsKey])) return true;
+      if (!fiberKey) return false;
+      var fiber = articleEl[fiberKey];
+      for (var depth = 0; fiber && depth < 25; fiber = fiber.return, depth++) {
+        if (propsLookPromoted(fiber.memoizedProps)) return true;
+        if (fiber.alternate && propsLookPromoted(fiber.alternate.memoizedProps)) {
+          return true;
+        }
+        var sn = fiber.stateNode;
+        if (sn && sn !== articleEl) {
+          if (sn === cell) break;
+          if (sn.matches && sn.matches('li[data-index]')) break;
+        }
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function cellIsPromotedAd(cell, articleEl) {
+    if (!cell || !cell.querySelector) return false;
+    var art =
+      articleEl !== undefined
+        ? articleEl
+        : cell.matches && cell.matches('article[data-testid="tweet"]')
+          ? cell
+          : cell.querySelector('article[data-testid="tweet"]');
+
+    // Check 1: GraphQL-captured promoted tweet ID
+    var id = art ? statusIdFromArticle(art) : "";
+    if (id && promotedTweetIds[id]) return true;
+
+    // Check 2: placementTracking ancestor wrapping the tweet article (not inside it — organic videos use placementTracking inside <article>)
+    if (art && art.closest) {
+      var pt = art.closest('[data-testid="placementTracking"]');
+      if (pt && nodeContains(cell, pt)) return true;
+    }
+
+    // Check 3: Ad impression pixel
+    if (cell.querySelector('[data-testid$="-impression-pixel"]')) return true;
+
+    // Check 4: Promoted SVG icon / Boosted badge
+    if (cell.querySelectorAll) {
+      var promoPaths = cell.querySelectorAll('path[d^="M19.498 3h-15c-1.381"]');
+      for (var pi = 0; pi < promoPaths.length; pi++) {
+        var pp = promoPaths[pi];
+        if (!pp.closest || !pp.closest('[data-testid="tweetText"]')) return true;
+      }
+      var sqIcons = cell.querySelectorAll('svg[data-icon="icon-promoted-square-fill"]');
+      for (var si = 0; si < sqIcons.length; si++) {
+        var sq = sqIcons[si];
+        if (sq.closest && sq.closest('a[href*="paid-partnerships-policy"]')) continue;
+        return true;
+      }
+    }
+
+    if (art && art.querySelectorAll) {
+      var rockets = art.querySelectorAll('[data-icon="icon-rocket"]');
+      for (var ri = 0; ri < rockets.length; ri++) {
+        var rk = rockets[ri];
+        if (!elementOwnedByArticle(rk, art)) continue;
+        if (
+          rk.closest &&
+          rk.closest(
+            '[data-testid="tweetText"], [data-testid="User-Name"], [data-testid="quoteTweet"], [data-testid="card.wrapper"], [role="group"]'
+          )
+        ) {
+          continue;
+        }
+        if (rk.closest && (rk.closest("span") || rk.closest("button"))) {
+          return true;
+        }
+      }
+
+      // Check 5: Top-right "Ad" / "Promoted" header badge adjacent to caret / more button
+      var carets = art.querySelectorAll('[data-testid="caret"]');
+      for (var ci = 0; ci < carets.length; ci++) {
+        var caret = carets[ci];
+        if (!elementOwnedByArticle(caret, art)) continue;
+        if (hasSiblingAdBadgeNear(caret, art)) return true;
+      }
+      var moreUses = art.querySelectorAll('use[href="#icon-more-dots-hor"]');
+      for (var mi = 0; mi < moreUses.length; mi++) {
+        var btn = moreUses[mi].closest ? moreUses[mi].closest("button") : null;
+        if (!btn || !elementOwnedByArticle(btn, art)) continue;
+        var prev = previousSiblingEl(btn);
+        if (
+          prev &&
+          prev.tagName === "A" &&
+          /^\/[a-zA-Z\d_]{1,20}$/.test(prev.getAttribute("href") || "")
+        ) {
+          return true;
+        }
+        if (hasSiblingAdBadgeNear(btn, art)) return true;
+      }
+
+      // Check 6: Footer "Promoted" / "Promoted by ..." / "Ad" disclosure inside article
+      var spans = art.querySelectorAll("span");
+      for (var spI = 0; spI < spans.length; spI++) {
+        var sp = spans[spI];
+        if (!elementOwnedByArticle(sp, art)) continue;
+        if (
+          sp.closest &&
+          sp.closest(
+            '[data-testid="tweetText"], [data-testid="User-Name"], [data-testid="quoteTweet"], [data-testid="card.wrapper"], [data-testid="cardPoll"], [data-testid="tweetPhoto"], [data-testid="videoComponent"], [data-testid="socialContext"], [role="group"], a[href*="/status/"], a[href*="/i/communities/"], a[href*="quick_promote_web"]'
+          )
+        ) {
+          continue;
+        }
+        var spTxt = normalizeAdLabelText(sp.textContent);
+        if (spTxt && RE_AD_FOOTER_EXACT.test(spTxt)) return true;
+      }
+
+      // Check 8: React Fiber fallback
+      if (articleHasPromotedFiber(art, cell)) return true;
+    } else if (cell.querySelectorAll) {
+      // Check 7: Non-article promoted cells (Promoted Post headings, promoted trends)
+      var headings = cell.querySelectorAll("h2");
+      for (var hi = 0; hi < headings.length; hi++) {
+        var hTxt = normalizeAdLabelText(headings[hi].textContent);
+        if (hTxt && RE_NON_ARTICLE_PROMOTED_HEADING.test(hTxt)) return true;
+      }
+      var trends = cell.querySelectorAll('[data-testid="trend"]');
+      for (var ti = 0; ti < trends.length; ti++) {
+        var tr = trends[ti];
+        if (tr.querySelector && tr.querySelector('path[d^="M19.498 3h-15c-1.381"]')) {
+          return true;
+        }
+        var trSpans = tr.querySelectorAll ? tr.querySelectorAll("span") : [];
+        for (var tsi = 0; tsi < trSpans.length; tsi++) {
+          var tsTxt = normalizeAdLabelText(trSpans[tsi].textContent);
+          if (tsTxt && RE_AD_BADGE_EXACT.test(tsTxt)) return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
+  function hidePromotedPosts(root) {
+    var settings = currentSettings();
+    var scope = root && root.querySelectorAll ? root : document;
+    if (!settings.hidePromoted) {
+      if (scope.getAttribute && scope.getAttribute("data-mt-ad-hide") === "1") {
+        unmarkAdHide(scope);
+      }
+      var hidden = scope.querySelectorAll
+        ? scope.querySelectorAll('[data-mt-ad-hide="1"]')
+        : [];
+      for (var h = 0; h < hidden.length; h++) unmarkAdHide(hidden[h]);
+      return;
+    }
+    var cells;
+    if (scope.getAttribute && scope.getAttribute("data-testid") === "cellInnerDiv") {
+      cells = [scope];
+    } else {
+      cells = scope.querySelectorAll('[data-testid="cellInnerDiv"]');
+    }
+    for (var i = 0; i < cells.length; i++) {
+      var cell = cells[i];
+      if (cellIsFocalStatus(cell)) {
+        unmarkAdHide(cell);
+        continue;
+      }
+      if (cellIsPromotedAd(cell)) markAdHide(cell);
+      else unmarkAdHide(cell);
+    }
   }
 
   function unmarkQualityHide(el) {
@@ -2565,7 +3273,7 @@
       if (
         cand.closest &&
         cand.closest(
-          '[data-mt-quality-hide="1"], [data-mt-who-hide="1"], [data-mt-live-hide="1"], [data-mt-keyword-hide="1"], [data-mt-language-hide="1"], [data-mt-robin-hide="1"]'
+          '[data-mt-ad-hide="1"], [data-mt-quality-hide="1"], [data-mt-who-hide="1"], [data-mt-live-hide="1"], [data-mt-keyword-hide="1"], [data-mt-language-hide="1"], [data-mt-robin-hide="1"]'
         )
       ) {
         continue;
@@ -3498,6 +4206,7 @@
       if (
         cell.getAttribute &&
         (cell.getAttribute("data-mt-robin-hide") === "1" ||
+          cell.getAttribute("data-mt-ad-hide") === "1" ||
           cell.getAttribute("data-mt-quality-hide") === "1" ||
           cell.getAttribute("data-mt-who-hide") === "1" ||
           cell.getAttribute("data-mt-live-hide") === "1")
@@ -3505,10 +4214,9 @@
         return true;
       }
       if (cell.style && cell.style.display === "none") return true;
-      if (
-        cell.querySelector &&
-        cell.querySelector('[data-testid="placementTracking"]')
-      ) {
+      var pt =
+        article.closest && article.closest('[data-testid="placementTracking"]');
+      if (pt && nodeContains(cell, pt)) {
         return true;
       }
     }
@@ -3839,8 +4547,14 @@
     return mode + ":" + active + ":" + rev + ":" + v + ":" + r + ":" + h;
   }
 
+  function currentCellAdSig(id, settings) {
+    var s = settings || currentSettings();
+    return (s.hidePromoted ? "1" : "0") + ":" + (id && promotedTweetIds[id] ? "1" : "0");
+  }
+
   function cellHideFlags(cell) {
     return (
+      (cell.getAttribute("data-mt-ad-hide") === "1" ? "a" : "") +
       (cell.getAttribute("data-mt-quality-hide") === "1" ? "q" : "") +
       (cell.getAttribute("data-mt-quality-revealed") === "1" ? "r" : "") +
       (cell.getAttribute("data-mt-who-hide") === "1" ? "w" : "") +
@@ -3929,6 +4643,7 @@
       qualitySig: articleEl
         ? currentCellQualitySig(id, handle, settings, qualityActive)
         : "",
+      adSig: currentCellAdSig(id, settings),
       hideFlags: cellHideFlags(cell),
     });
   }
@@ -3991,9 +4706,13 @@
       ) {
         return true;
       }
+      if (prev.adSig !== currentCellAdSig(prev.id, settings)) {
+        return true;
+      }
       return false;
     }
     if (
+      cell.getAttribute("data-mt-ad-hide") === "1" ||
       cell.getAttribute("data-mt-quality-hide") === "1" ||
       cell.getAttribute("data-mt-quality-revealed") === "1"
     ) {
@@ -4072,6 +4791,7 @@
 
       // 1. Focal status bypass
       if (cellIsFocalStatus(cell)) {
+        unmarkAdHide(cell);
         unmarkKeywordHide(cell);
         unmarkLanguageHide(cell);
         unmarkQualityHide(cell);
@@ -4079,6 +4799,18 @@
         unmarkLiveHide(cell);
         return;
       }
+
+      // 1a. Promoted / Ad tweets (never revealed by slop toggle, never sent to AI quality filter)
+      if (settings.hidePromoted && cellIsPromotedAd(cell, articleEl)) {
+        markAdHide(cell);
+        unmarkQualityHide(cell);
+        unmarkWhoHide(cell);
+        unmarkLiveHide(cell);
+        unmarkKeywordHide(cell);
+        unmarkLanguageHide(cell);
+        return;
+      }
+      unmarkAdHide(cell);
 
       // 1b. For You quality filter (Tier 0 cache + Tier 1 heuristics + Tier 2 AI verdicts)
       if (applyQualityCellState(cell, settings, true, qActive)) {
@@ -4234,6 +4966,7 @@
           filterCell(n, qualityActive);
         } else {
           labelRepostTimes(n);
+          hidePromotedPosts(n);
           hideWhoToFollowBlocks(n);
           hideLiveContentBlocks(n);
           hideKeywordPosts(n);
