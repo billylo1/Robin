@@ -5646,7 +5646,12 @@
       var art = e.target && e.target.closest ? e.target.closest('article[data-testid="tweet"]') : null;
       if (art && (e.button === undefined || e.button === 0)) {
         var tag = (e.target.tagName || "").toLowerCase();
-        if (tag !== "input" && tag !== "textarea" && tag !== "video") {
+        var inVideo =
+          tag === "video" ||
+          !!(e.target.closest && e.target.closest('[data-testid="videoComponent"]'));
+        // Don't start the long-press fact-check timer on video players —
+        // the play control / poster sit outside the <video> tag.
+        if (tag !== "input" && tag !== "textarea" && !inVideo) {
           factCheckTargetArticle = art;
           factCheckStartX = e.clientX;
           factCheckStartY = e.clientY;

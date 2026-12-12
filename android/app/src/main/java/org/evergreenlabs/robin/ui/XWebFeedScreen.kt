@@ -27,6 +27,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -942,6 +943,13 @@ fun XWebFeedScreen(
     val welcomeRetryHolder = remember { mutableStateOf<(() -> Unit)?>(null) }
     val revealBootHolder = remember { mutableStateOf<(() -> Unit)?>(null) }
     val bootNonceGate = remember { BootNonceGate() }
+    // HTML5 video fullscreen (X often enters fullscreen on tap). Without
+    // onShowCustomView the WebView refuses fullscreen and the poster stays up.
+    val isVideoFullscreenState = remember { mutableStateOf(false) }
+    var isVideoFullscreen by isVideoFullscreenState
+    val videoFullscreen = remember {
+        VideoFullscreenController(onFullscreenChanged = { isVideoFullscreenState.value = it })
+    }
 
     fun scrollWebToTop() {
         val wv = webViewRef ?: return
@@ -1306,7 +1314,10 @@ fun XWebFeedScreen(
     welcomeRetryHolder.value = { retryWelcomeLoad() }
     revealBootHolder.value = { revealBoot() }
 
-    BackHandler(enabled = canGoBack) {
+    BackHandler(enabled = isVideoFullscreen) {
+        videoFullscreen.dismiss()
+    }
+    BackHandler(enabled = !isVideoFullscreen && canGoBack) {
         webViewRef?.goBack()
     }
 
@@ -1588,6 +1599,17 @@ fun XWebFeedScreen(
                     webChromeClient = object : WebChromeClient() {
                         override fun onProgressChanged(view: WebView?, newProgress: Int) {
                             progress = newProgress / 100f
+                        }
+
+                        override fun onShowCustomView(
+                            view: View?,
+                            callback: CustomViewCallback?,
+                        ) {
+                            videoFullscreen.show(ctx, view, callback)
+                        }
+
+                        override fun onHideCustomView() {
+                            videoFullscreen.hide()
                         }
 
                         override fun onCreateWindow(
@@ -2003,6 +2025,7 @@ fun XWebFeedScreen(
                     // re-toggling zoom/classes on every recomposition (paint churn).
                 },
                 onRelease = { view ->
+                    videoFullscreen.hide()
                     view.stopLoading()
                     view.destroy()
                     if (webViewRef === view) webViewRef = null
@@ -2045,4 +2068,67 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+/**
+ * Hosts WebView HTML5 fullscreen video (CustomView from [WebChromeClient.onShowCustomView]).
+ * X mobile often requests fullscreen on poster tap; without this host the page is told
+ * fullscreen is unsupported and playback never leaves the still image.
+ */
+private class VideoFullscreenController(
+    private val onFullscreenChanged: (Boolean) -> Unit,
+) {
+    private var customView: View? = null
+    private var callback: WebChromeClient.CustomViewCallback? = null
+    private var activity: Activity? = null
+
+    fun show(context: Context, view: View?, cb: WebChromeClient.CustomViewCallback?) {
+        if (view == null) {
+            cb?.onCustomViewHidden()
+            return
+        }
+        if (customView != null) {
+            // Already fullscreen — reject the new request.
+            cb?.onCustomViewHidden()
+            return
+        }
+        val host = context.findActivity()
+        if (host == null) {
+            cb?.onCustomViewHidden()
+            return
+        }
+        customView = view
+        callback = cb
+        activity = host
+        host.window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        host.addContentView(
+            view,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER,
+            ),
+        )
+        onFullscreenChanged(true)
+    }
+
+    fun hide() {
+        val view = customView ?: return
+        (view.parent as? ViewGroup)?.removeView(view)
+        customView = null
+        callback = null
+        activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        activity = null
+        onFullscreenChanged(false)
+    }
+
+    /** User pressed back — ask the page to exit fullscreen (triggers [hide] via onHideCustomView). */
+    fun dismiss() {
+        val cb = callback
+        if (cb != null) {
+            cb.onCustomViewHidden()
+        } else {
+            hide()
+        }
+    }
 }

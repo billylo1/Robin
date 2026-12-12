@@ -157,17 +157,19 @@ html[data-mt-home="1"][data-mt-boot-ready="1"] body {
 
 /*
  * Android System WebView only (html.mt-android-webview).
- * A tall x.com feed promotes each photo/video to its own compositor layer
+ * A tall x.com feed promotes each photo to its own compositor layer
  * (transform / will-change). Past the first screens those layers stop
- * rasterizing for seconds. Flatten media layers only — cell translateY
- * virtualization stays intact.
+ * rasterizing for seconds. Flatten still-image layers only — cell
+ * translateY virtualization stays intact.
+ *
+ * Do NOT flatten <video> or anything inside [data-testid="videoComponent"]:
+ * X hides the poster and composites playback via transform / will-change.
+ * Forcing transform:none leaves the poster stuck on top after a tap.
  */
-html.mt-android-webview [data-testid="cellInnerDiv"] img,
-html.mt-android-webview [data-testid="cellInnerDiv"] video,
-html.mt-android-webview [data-testid="cellInnerDiv"] canvas,
-html.mt-android-webview article img,
-html.mt-android-webview article video,
-html.mt-android-webview article canvas {
+html.mt-android-webview [data-testid="cellInnerDiv"] img:not([data-testid="videoComponent"] *),
+html.mt-android-webview [data-testid="cellInnerDiv"] canvas:not([data-testid="videoComponent"] *),
+html.mt-android-webview article img:not([data-testid="videoComponent"] *),
+html.mt-android-webview article canvas:not([data-testid="videoComponent"] *) {
   transform: none !important;
   -webkit-transform: none !important;
   will-change: auto !important;
