@@ -75,6 +75,8 @@ targets:
         product: FirebaseAILogic
       - package: firebase-ios-sdk
         product: FirebaseAppCheck
+      - package: firebase-ios-sdk
+        product: FirebaseRemoteConfig
     # Keep custom Info.plist keys; do not let empty properties wipe the file.
     info:
       path: Robin/Info.plist

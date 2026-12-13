@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		01ABF051DE1FB5E82DF64ED0 /* FirebaseRemoteConfig in Frameworks */ = {isa = PBXBuildFile; productRef = FFED0857F7E4BA6F92EE7077 /* FirebaseRemoteConfig */; };
 		191AA3D30318DA72B7C697C5 /* FirebaseAppCheck in Frameworks */ = {isa = PBXBuildFile; productRef = 1B983FFB4C22ADFEAB145B5E /* FirebaseAppCheck */; };
 		195CDB735C4954CF5E4F2167 /* XFilterInjector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 047A0AC61B15F8E408F14CCC /* XFilterInjector.swift */; };
 		1A25D1397E571963E986BD1D /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA9ACBC7058B4C8B4B67C69B /* AppDelegate.swift */; };
@@ -65,7 +66,7 @@
 		E7DCF4F26AAD3D386F5BCCD7 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
 		F3E22E8D646E250837757F79 /* Robin.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Robin.entitlements; sourceTree = "<group>"; };
 		FB76E59A7154998AEA2DEA8E /* Robin.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Robin.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		"TEMP_B51F9DEB-7171-4CA0-8365-A42B4BC235CD" /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
+		"TEMP_BB96D7D1-C131-421F-AF3C-29D9ADFDD6E5" /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -78,6 +79,7 @@
 				AE0C3E98457F86C010619DE1 /* FirebaseCore in Frameworks */,
 				FD55404DE5970D8941D6FAF6 /* FirebaseAILogic in Frameworks */,
 				191AA3D30318DA72B7C697C5 /* FirebaseAppCheck in Frameworks */,
+				01ABF051DE1FB5E82DF64ED0 /* FirebaseRemoteConfig in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -181,10 +183,10 @@
 			path = Resources;
 			sourceTree = "<group>";
 		};
-		"TEMP_4937FB41-9ED9-43F3-8081-70E2163CC5FD" /* ios */ = {
+		"TEMP_E146D5BA-E656-4538-9024-4390088CA0F0" /* ios */ = {
 			isa = PBXGroup;
 			children = (
-				"TEMP_B51F9DEB-7171-4CA0-8365-A42B4BC235CD" /* Config.xcconfig */,
+				"TEMP_BB96D7D1-C131-421F-AF3C-29D9ADFDD6E5" /* Config.xcconfig */,
 			);
 			path = ios;
 			sourceTree = "<group>";
@@ -211,6 +213,7 @@
 				EED10196575A368D6E851876 /* FirebaseCore */,
 				472E533FDE4391C1DD9537F6 /* FirebaseAILogic */,
 				1B983FFB4C22ADFEAB145B5E /* FirebaseAppCheck */,
+				FFED0857F7E4BA6F92EE7077 /* FirebaseRemoteConfig */,
 			);
 			productName = Robin;
 			productReference = FB76E59A7154998AEA2DEA8E /* Robin.app */;
@@ -353,7 +356,7 @@
 		};
 		C47C3DAB46D9040153520C7E /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_B51F9DEB-7171-4CA0-8365-A42B4BC235CD" /* Config.xcconfig */;
+			baseConfigurationReference = "TEMP_BB96D7D1-C131-421F-AF3C-29D9ADFDD6E5" /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -411,7 +414,7 @@
 		};
 		D80246C00E14E3392654CD99 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_B51F9DEB-7171-4CA0-8365-A42B4BC235CD" /* Config.xcconfig */;
+			baseConfigurationReference = "TEMP_BB96D7D1-C131-421F-AF3C-29D9ADFDD6E5" /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -549,6 +552,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = DE4DE067D880D4F5883BE5A0 /* XCRemoteSwiftPackageReference "aptabase-swift" */;
 			productName = Aptabase;
+		};
+		FFED0857F7E4BA6F92EE7077 /* FirebaseRemoteConfig */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F4581597E3648B0B49390072 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseRemoteConfig;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

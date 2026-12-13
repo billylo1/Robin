@@ -78,8 +78,8 @@ struct FactCheckOutcome: Sendable {
 }
 
 enum GenerativeAIService {
-    static let defaultModelPreference: FactCheckModelPreference = .flash
-    static var defaultModelName: String { defaultModelPreference.modelName }
+    static var defaultModel: FactCheckModelOption { FactCheckModelCatalog.defaultModel }
+    static var defaultModelName: String { defaultModel.id }
 
     private enum ResponseMode: String {
         case schema
@@ -145,10 +145,13 @@ enum GenerativeAIService {
         tweetURL: URL?,
         externalLinks: [URL] = [],
         imageURLs: [URL] = [],
-        modelPreference: FactCheckModelPreference = defaultModelPreference
+        model: FactCheckModelOption = defaultModel
     ) async throws -> FactCheckOutcome {
         let started = ContinuousClock.now
-        let modelName = modelPreference.modelName
+        let safeModel = FactCheckModelCatalog.isAllowedLowCostModelId(model.id)
+            ? model
+            : FactCheckModelCatalog.defaultModel
+        let modelName = safeModel.id
         let cleanText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanText.isEmpty || !imageURLs.isEmpty else {
             throw FactCheckError.emptyContent
@@ -179,9 +182,14 @@ enum GenerativeAIService {
         let tools = [Tool.googleSearch()]
         let toolsLabel = "search"
 
-        let thinkingConfig: ThinkingConfig? = modelPreference.requiresLowThinking
-            ? ThinkingConfig(thinkingLevel: .low)
-            : nil
+        let thinkingConfig: ThinkingConfig? = {
+            switch safeModel.thinkingLevel {
+            case .none: return nil
+            case .minimal: return ThinkingConfig(thinkingLevel: .minimal)
+            case .low: return ThinkingConfig(thinkingLevel: .low)
+            case .medium: return ThinkingConfig(thinkingLevel: .medium)
+            }
+        }()
 
         let cachedMode = lockedPreferredMode(for: modelName)
         let modesToTry: [ResponseMode] = {
@@ -214,7 +222,7 @@ enum GenerativeAIService {
                     usedFallback: usedFallback,
                     tools: toolsLabel,
                     responseMode: mode.rawValue,
-                    modelPreference: modelPreference.rawValue
+                    modelPreference: safeModel.id
                 )
             } catch {
                 lastError = error

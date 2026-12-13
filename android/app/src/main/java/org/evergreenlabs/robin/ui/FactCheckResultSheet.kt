@@ -40,10 +40,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.evergreenlabs.robin.AppGraph
+import org.evergreenlabs.robin.R
 import org.evergreenlabs.robin.firebase.FactCheckFinding
 import org.evergreenlabs.robin.firebase.FactCheckFindingStatus
 import org.evergreenlabs.robin.firebase.FactCheckResult
@@ -66,8 +70,10 @@ fun FactCheckSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
+    val selectedModel by AppGraph.factCheckModel.selectedModel.collectAsStateWithLifecycle()
 
     var isLoading by remember { mutableStateOf(true) }
+    var activeModel by remember { mutableStateOf(selectedModel) }
     var result by remember { mutableStateOf<FactCheckResult?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var retryCount by remember { mutableStateOf(0) }
@@ -80,6 +86,8 @@ fun FactCheckSheet(
     }
 
     LaunchedEffect(request, retryCount) {
+        val model = selectedModel
+        activeModel = model
         isLoading = true
         errorMessage = null
         try {
@@ -89,6 +97,7 @@ fun FactCheckSheet(
                 tweetURL = request.tweetURL,
                 externalLinks = request.externalLinks,
                 imageUrls = request.imageUrls,
+                model = model,
             )
             result = outcome.result
             isLoading = false
@@ -146,7 +155,7 @@ fun FactCheckSheet(
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(48.dp))
                         Text(
-                            text = "Analyzing claims with Gemini 3.8 Flash…",
+                            text = stringResource(R.string.fact_check_analyzing, activeModel.label),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Medium,
                         )

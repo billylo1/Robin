@@ -16,7 +16,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import org.evergreenlabs.robin.model.FactCheckModelPreference
+import org.evergreenlabs.robin.model.FactCheckModelCatalog
+import org.evergreenlabs.robin.model.FactCheckModelOption
+import org.evergreenlabs.robin.model.FactCheckThinkingLevel
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
@@ -84,8 +86,8 @@ data class FactCheckOutcome(
 )
 
 object GenerativeAIService {
-    val DEFAULT_MODEL_PREFERENCE: FactCheckModelPreference = FactCheckModelPreference.Flash
-    val DEFAULT_MODEL_NAME: String = DEFAULT_MODEL_PREFERENCE.modelName
+    val DEFAULT_MODEL: FactCheckModelOption = FactCheckModelCatalog.DEFAULT_MODEL
+    val DEFAULT_MODEL_NAME: String = DEFAULT_MODEL.id
 
     private enum class ResponseMode(val analyticsValue: String) {
         SCHEMA("schema"),
@@ -165,9 +167,14 @@ object GenerativeAIService {
         tweetURL: String?,
         externalLinks: List<String> = emptyList(),
         imageUrls: List<String> = emptyList(),
-        modelPreference: FactCheckModelPreference = DEFAULT_MODEL_PREFERENCE,
+        model: FactCheckModelOption = DEFAULT_MODEL,
     ): FactCheckOutcome {
-        val modelName = modelPreference.modelName
+        val safeModel = if (FactCheckModelCatalog.isAllowedLowCostModelId(model.id)) {
+            model
+        } else {
+            FactCheckModelCatalog.DEFAULT_MODEL
+        }
+        val modelName = safeModel.id
         val cleanText = text.trim()
         if (cleanText.isEmpty() && imageUrls.isEmpty()) {
             throw FactCheckException("No text or images available to fact-check.")
@@ -199,7 +206,12 @@ object GenerativeAIService {
 
         val tools = listOf(Tool.googleSearch())
         val toolsLabel = "search"
-        val useLowThinking = modelPreference.requiresLowThinking
+        val thinkingLevel = when (safeModel.thinkingLevel) {
+            FactCheckThinkingLevel.NONE -> null
+            FactCheckThinkingLevel.MINIMAL -> ThinkingLevel.MINIMAL
+            FactCheckThinkingLevel.LOW -> ThinkingLevel.LOW
+            FactCheckThinkingLevel.MEDIUM -> ThinkingLevel.MEDIUM
+        }
 
         val cachedMode = preferredResponseModeByModel[modelName]
         val modesToTry = if (cachedMode != null) {
@@ -221,7 +233,7 @@ object GenerativeAIService {
                         images = images,
                         tools = tools,
                         modelName = modelName,
-                        useLowThinking = useLowThinking,
+                        thinkingLevel = thinkingLevel,
                         mode = mode,
                     )
                     result = parseFactCheckResponse(response).copy(
@@ -251,7 +263,7 @@ object GenerativeAIService {
             usedFallback = usedFallback,
             tools = toolsLabel,
             responseMode = responseMode.analyticsValue,
-            modelPreference = modelPreference.analyticsValue,
+            modelPreference = safeModel.id,
         )
     }
 
@@ -260,16 +272,16 @@ object GenerativeAIService {
         images: List<Bitmap>,
         tools: List<Tool>,
         modelName: String,
-        useLowThinking: Boolean,
+        thinkingLevel: ThinkingLevel?,
         mode: ResponseMode,
     ) = when (mode) {
         ResponseMode.SCHEMA -> {
             val structuredConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = factCheckSchema
-                if (useLowThinking) {
+                if (thinkingLevel != null) {
                     thinkingConfig = thinkingConfig {
-                        thinkingLevel = ThinkingLevel.LOW
+                        this.thinkingLevel = thinkingLevel
                     }
                 }
             }
@@ -291,10 +303,10 @@ object GenerativeAIService {
             }
         }
         ResponseMode.JSON_PROMPT -> {
-            val config = if (useLowThinking) {
+            val config = if (thinkingLevel != null) {
                 generationConfig {
                     thinkingConfig = thinkingConfig {
-                        thinkingLevel = ThinkingLevel.LOW
+                        this.thinkingLevel = thinkingLevel
                     }
                 }
             } else {

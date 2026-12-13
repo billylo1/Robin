@@ -126,6 +126,10 @@ fun InfoSheet(
             Spacer(modifier = Modifier.height(16.dp))
             HorizontalDivider()
             Spacer(modifier = Modifier.height(12.dp))
+            FactCheckModelSection()
+            Spacer(modifier = Modifier.height(16.dp))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(12.dp))
             ShowTogglesSection()
             Spacer(modifier = Modifier.height(16.dp))
             HideKeywordsSection()
@@ -337,6 +341,73 @@ private fun AdjustButton(
     ) {
         Text(label, maxLines = 1)
     }
+}
+
+@Composable
+private fun FactCheckModelSection() {
+    val store = AppGraph.factCheckModel
+    val availableModels by store.availableModels.collectAsStateWithLifecycle()
+    val selectedModel by store.selectedModel.collectAsStateWithLifecycle()
+
+    Text(
+        text = stringResource(R.string.fact_check_model_title),
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    Spacer(modifier = Modifier.height(8.dp))
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .selectableGroup(),
+        ) {
+            availableModels.forEach { model ->
+                val selected = model.id == selectedModel.id
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = SettingsRowMinHeight)
+                        .selectable(
+                            selected = selected,
+                            onClick = { store.selectModel(model.id) },
+                            role = Role.RadioButton,
+                        )
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(
+                        selected = selected,
+                        onClick = null,
+                    )
+                    Column(modifier = Modifier.padding(start = 8.dp)) {
+                        Text(
+                            text = model.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        val subtitle = model.subtitle
+                        if (!subtitle.isNullOrBlank()) {
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+        text = stringResource(R.string.fact_check_model_footer),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable

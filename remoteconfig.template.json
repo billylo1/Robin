@@ -1,0 +1,11 @@
+{
+  "parameters": {
+    "fact_check_models": {
+      "defaultValue": {
+        "value": "{\"defaultModelId\":\"gemini-4-hydrogen\",\"models\":[{\"id\":\"gemini-4-hydrogen\",\"label\":\"Gemini 4 Hydrogen\",\"subtitle\":\"Fast, lowest cost\",\"thinkingLevel\":\"low\"},{\"id\":\"gemini-4-neon\",\"label\":\"Gemini 4 Neon\",\"subtitle\":\"Deeper analysis\",\"thinkingLevel\":\"low\"}]}"
+      },
+      "description": "Low-cost Gemini models available for fact-checking. Clients also enforce a denylist blocking expensive tiers (e.g. carbon, argon, pro, ultra).",
+      "valueType": "JSON"
+    }
+  }
+}

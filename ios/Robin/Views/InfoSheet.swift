@@ -6,6 +6,7 @@ struct InfoSheet: View {
     @Environment(FontScaleStore.self) private var fontScale
     @Environment(FeedRefreshIntervalStore.self) private var feedRefresh
     @Environment(FilterSettingsStore.self) private var filterStore
+    @Environment(FactCheckModelStore.self) private var factCheckModel
     @Environment(AppChrome.self) private var chrome
     @Environment(\.dismiss) private var dismiss
 
@@ -127,6 +128,40 @@ struct InfoSheet: View {
                     if filterStore.settings.homeFeedMode == .forYou || !filterStore.settings.hidePageHeader {
                         Text("Hides likely bots, non-human aggregators, engagement bait, AI slop, useless comments, and misleading or flawed claims on For You and category tabs. Following and followed accounts are never hidden.")
                     }
+                }
+
+                Section {
+                    ForEach(factCheckModel.availableModels) { model in
+                        let isSelected = model.id == factCheckModel.selectedModel.id
+                        Button {
+                            factCheckModel.selectModel(id: model.id)
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(model.label)
+                                        .font(.body)
+                                        .foregroundStyle(.primary)
+                                    if let subtitle = model.subtitle, !subtitle.isEmpty {
+                                        Text(subtitle)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                if isSelected {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(.tint)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                } header: {
+                    Text("Fact Check Model")
+                } footer: {
+                    Text("Choose which low-cost Gemini model checks posts. New low-cost models appear automatically when available.")
                 }
 
                 Section("Filter") {

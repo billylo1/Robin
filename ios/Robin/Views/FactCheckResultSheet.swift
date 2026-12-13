@@ -16,9 +16,11 @@ struct FactCheckRequest: Identifiable, Sendable {
 
 struct FactCheckSheet: View {
     let request: FactCheckRequest
+    @Environment(FactCheckModelStore.self) private var factCheckModel
     @Environment(\.dismiss) private var dismiss
 
     @State private var isLoading = true
+    @State private var activeModel: FactCheckModelOption = FactCheckModelCatalog.defaultModel
     @State private var result: FactCheckResult?
     @State private var errorMessage: String?
     @State private var safariURL: URL?
@@ -71,7 +73,7 @@ struct FactCheckSheet: View {
             ProgressView()
                 .scaleEffect(1.3)
             VStack(spacing: 8) {
-                Text("Analyzing claims with Gemini 3.8 Flash…")
+                Text("Analyzing claims with \(activeModel.label)…")
                     .font(.headline)
                 Text("Grounding with Google Search")
                     .font(.subheadline)
@@ -191,6 +193,8 @@ struct FactCheckSheet: View {
     }
 
     private func performFactCheck() async {
+        let model = factCheckModel.selectedModel
+        activeModel = model
         isLoading = true
         errorMessage = nil
         do {
@@ -199,7 +203,8 @@ struct FactCheckSheet: View {
                 author: request.author,
                 tweetURL: request.tweetURL,
                 externalLinks: request.externalLinks,
-                imageURLs: request.imageURLs
+                imageURLs: request.imageURLs,
+                model: model
             )
             self.result = outcome.result
             self.isLoading = false

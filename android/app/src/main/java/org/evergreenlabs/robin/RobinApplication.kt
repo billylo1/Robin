@@ -10,6 +10,7 @@ class RobinApplication : Application() {
         AppGraph.init(this)
         Analytics.init(this)
         org.evergreenlabs.robin.firebase.FirebaseBootstrap.configure(this)
+        AppGraph.factCheckModel.startRemoteConfigSync()
         configureSentry()
     }
 

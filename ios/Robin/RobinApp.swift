@@ -8,6 +8,7 @@ struct RobinApp: App {
     @State private var fontScale = FontScaleStore()
     @State private var feedRefreshInterval = FeedRefreshIntervalStore()
     @State private var filterSettings = FilterSettingsStore()
+    @State private var factCheckModel = FactCheckModelStore()
 
     var body: some Scene {
         WindowGroup {
@@ -17,6 +18,10 @@ struct RobinApp: App {
                 .environment(fontScale)
                 .environment(feedRefreshInterval)
                 .environment(filterSettings)
+                .environment(factCheckModel)
+                .task {
+                    factCheckModel.startRemoteConfigSync()
+                }
                 .onKeyPress(keys: [.init("="), .init("+")]) { press in
                     guard press.modifiers.contains(.command) else { return .ignored }
                     fontScale.bump(FontScale.step)
