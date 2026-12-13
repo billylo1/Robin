@@ -1,3 +1,4 @@
+Fixed feed videos getting stuck on the preview image when tapped, and improved feed filtering and layout stability when scrolling or navigating back.
 Strengthened ad and promoted post filtering across timelines, replies, and search so sponsored posts are reliably blocked.
 Fixed feed filtering losing track of hidden posts or turning blank after scrolling down many pages.
 Strengthened bot-account filtering on For You and category feeds to catch accounts with long numeric handles and synthetic display names.
