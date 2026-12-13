@@ -2231,6 +2231,142 @@ async function runTests() {
       countBeforeStray,
       "13g: Stray HomeLatestTimeline on For You tab must not wipe hidden post count"
     );
+
+    // 14a: Previously hidden post remounted above viewport on scroll-up MUST stay hidden
+    const remountCell = pool[1];
+    remountCell.removeAttribute("data-mt-quality-hide");
+    remountCell.removeAttribute("data-mt-quality-id");
+    replaceCellChildren(remountCell, createTweetArticle("slop_u_int", "40001", "This."));
+    remountCell.setMockRect({ top: -220, bottom: -20, left: 0, right: 390, width: 390, height: 200 });
+    recEnv.windowObj.scrollY = 1200;
+    recEnv.windowObj.dispatchEvent({ type: "scroll", target: recEnv.document.documentElement });
+    recEnv.flushTimeouts(200);
+    flushRaf();
+    assert.strictEqual(
+      remountCell.getAttribute("data-mt-quality-hide"),
+      "1",
+      "14a: Remounted previously-hidden quality post above viewport must stay hidden on scroll-up"
+    );
+
+    // 14b: Scroll-deferred visible post stays visible on-screen, then hides cleanly once below viewport
+    const deferredCell = pool[2];
+    deferredCell.removeAttribute("data-mt-quality-hide");
+    deferredCell.removeAttribute("data-mt-quality-id");
+    replaceCellChildren(deferredCell, createTweetArticle("late_slop", "40002", "Wait for AI verdict"));
+    deferredCell.setMockRect({ top: 140, bottom: 360, left: 0, right: 390, width: 390, height: 220 });
+    recEnv.windowObj.scrollY = 1200;
+    recEnv.windowObj.__ROBIN_APPLY_FEED_FILTER__({
+      hidden: [{ id: "40002", reason: "ai_slop" }],
+      keptIds: [],
+      retryIds: [],
+    });
+    assert.strictEqual(
+      deferredCell.getAttribute("data-mt-quality-hide"),
+      null,
+      "14b: Late AI verdict for visible in-viewport cell must defer hiding while on-screen"
+    );
+    // Scroll back up so the deferred cell moves below viewport -> next scroll-idle hides it cleanly
+    deferredCell.setMockRect({ top: 1050, bottom: 1270, left: 0, right: 390, width: 390, height: 220 });
+    recEnv.windowObj.dispatchEvent({ type: "scroll", target: recEnv.document.documentElement });
+    recEnv.flushTimeouts(200);
+    flushRaf();
+    assert.strictEqual(
+      deferredCell.getAttribute("data-mt-quality-hide"),
+      "1",
+      "14b: Deferred quality post must transition to hidden once scrolled below viewport"
+    );
+
+    // 14c: Stray HomeLatestTimeline while tabs are temporarily unmounted must not clear active quality filter
+    const tablistNode = recEnv.document.querySelector('[role="tablist"]');
+    const tablistParent = tablistNode && tablistNode.parentElement;
+    if (tablistParent) {
+      tablistParent.children.splice(tablistParent.children.indexOf(tablistNode), 1);
+      tablistNode.isConnected = false;
+    }
+    const countBeforeUnmountedStray =
+      recEnv.qualityStatuses[recEnv.qualityStatuses.length - 1].count;
+    const strayP2 = recEnv.windowObj.fetch(
+      "https://x.com/i/api/graphql/abc123/HomeLatestTimeline?variables=%7B%22enableRanking%22%3Afalse%7D"
+    );
+    recEnv.fetchResolvers[recEnv.fetchResolvers.length - 1].resolve({
+      clone: () => ({
+        text: async () =>
+          JSON.stringify({
+            data: { home: { home_timeline_urt: { instructions: [{ entries: [] }] } } },
+          }),
+      }),
+    });
+    await strayP2;
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(
+      recEnv.windowObj.__ROBIN_QUALITY_FEED_ACTIVE__,
+      true,
+      "14c: Stray HomeLatestTimeline with unmounted tabs must not deactivate quality filter"
+    );
+    assert.strictEqual(
+      recEnv.qualityStatuses[recEnv.qualityStatuses.length - 1].count,
+      countBeforeUnmountedStray,
+      "14c: Stray HomeLatestTimeline with unmounted tabs must not wipe hidden post count"
+    );
+    if (tablistParent && tablistNode) {
+      tablistNode.isConnected = true;
+      tablistParent.appendChild(tablistNode);
+    }
+
+    // 14d: Horizontal-only scroll container must not trigger scrolling=true or block immediate filter updates
+    const hScroller = createMockElement("div", { "data-testid": "ScrollSnap-List" });
+    hScroller.scrollTop = 0;
+    hScroller.scrollHeight = 53;
+    hScroller.clientHeight = 53;
+    recEnv.windowObj.dispatchEvent({ type: "scroll", target: hScroller });
+    const immediateCell = pool[3];
+    immediateCell.removeAttribute("data-mt-quality-hide");
+    replaceCellChildren(immediateCell, createTweetArticle("horiz_slop", "40003", "Unrelated text"));
+    immediateCell.setMockRect({ top: 1100, bottom: 1300, left: 0, right: 390, width: 390, height: 200 });
+    recEnv.windowObj.__ROBIN_APPLY_FEED_FILTER__({
+      hidden: [{ id: "40003", reason: "ai_slop" }],
+      keptIds: [],
+      retryIds: [],
+    });
+    assert.strictEqual(
+      immediateCell.getAttribute("data-mt-quality-hide"),
+      "1",
+      "14d: Horizontal-only scroll must not put filter-core into scrolling=true deferral"
+    );
+
+    // 14e: Android CSS font scaling (__ROBIN_CSS_FONT_SCALE__) avoids root.style.zoom and scales px+rem rules
+    recEnv.windowObj.__ROBIN_CSS_FONT_SCALE__ = true;
+    recEnv.windowObj.__ROBIN_SETTINGS__ = {
+      ...recEnv.windowObj.__ROBIN_SETTINGS__,
+      fontScale: 1.5,
+    };
+    recEnv.document.styleSheets = [
+      {
+        ownerNode: { id: "react-native-stylesheet" },
+        cssRules: [
+          { selectorText: ".r-txt", style: { fontSize: "15px", lineHeight: "20px" } },
+          { selectorText: "html", style: { fontSize: "15px" } },
+        ],
+      },
+    ];
+    recEnv.windowObj.__ROBIN_APPLY_FONT_SCALE__();
+    assert.strictEqual(
+      recEnv.document.documentElement.style.zoom || "",
+      "",
+      "14e: Android CSS font scaling must never set root.style.zoom"
+    );
+    const fontScaleStyle = recEnv.document.head.children.find(
+      (el) => el.id === "robin-font-scale"
+    );
+    assert(fontScaleStyle, "14e: Expected #robin-font-scale style tag to be created");
+    assert(
+      fontScaleStyle.textContent.includes("html{font-size:22.5px !important;}"),
+      "14e: Expected scaled root html font-size rule"
+    );
+    assert(
+      fontScaleStyle.textContent.includes(".r-txt{font-size:22.5px !important;line-height:30px !important;}"),
+      "14e: Expected scaled px font-size and line-height rule"
+    );
   }
 
   console.log("ALL FOR YOU QUALITY FILTER TESTS PASSED!");

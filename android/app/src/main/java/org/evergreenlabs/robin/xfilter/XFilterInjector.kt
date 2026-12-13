@@ -47,6 +47,10 @@ object XFilterInjector {
                 }
 
                 window.__ROBIN_SETTINGS__ = $settingsJson;
+                // Android Chromium's CSS zoom splits offsetHeight/ResizeObserver (unzoomed)
+                // from scrollY/getBoundingClientRect (zoomed), causing X's VirtualScroller
+                // to unmount visible tweets mid-viewport. Scale text metrics via CSS instead.
+                window.__ROBIN_CSS_FONT_SCALE__ = true;
                 if (!document.getElementById('robin-x-filter-css')) {
                   var s = document.createElement('style');
                   s.id = 'robin-x-filter-css';
@@ -79,14 +83,12 @@ object XFilterInjector {
                   }
                   var cfg = window.__ROBIN_SETTINGS__ || {};
                   root.classList.toggle('mt-hide-page-header', !!cfg.hidePageHeader);
+                  root.classList.toggle('mt-hide-for-you', !!cfg.hideForYouTab);
                   root.classList.add('mt-hide-compose');
                   if (home && cfg.forceFollowing && cfg.preferLatest) {
                     root.setAttribute('data-mt-defer-feed-chrome', '1');
                   }
-                  var scale = cfg.fontScale;
-                  if (typeof scale === 'number' && scale > 0 && scale !== 1) {
-                    root.style.zoom = String(scale);
-                  }
+                  root.style.removeProperty('zoom');
                 }
               } catch (e) {}
               $js
@@ -158,6 +160,7 @@ object XFilterInjector {
                 return;
               }
               $resetPickedTabJs
+              window.__ROBIN_CSS_FONT_SCALE__ = true;
               var cfg = window.__ROBIN_SETTINGS__ || {};
               var s = document.getElementById('robin-x-filter-css');
               if (s) s.disabled = !cfg.hidePromoted;
@@ -169,6 +172,7 @@ object XFilterInjector {
               if (home) root.setAttribute('data-mt-home', '1');
               else root.removeAttribute('data-mt-home');
               root.classList.toggle('mt-hide-page-header', !!cfg.hidePageHeader);
+              root.classList.toggle('mt-hide-for-you', !!cfg.hideForYouTab);
               root.classList.add('mt-hide-compose');
               root.classList.toggle('mt-hide-live', !!cfg.hideLiveContent);
               if (home && cfg.forceFollowing && cfg.preferLatest && !window.__ROBIN_LATEST_OK__) {
@@ -184,10 +188,8 @@ object XFilterInjector {
                   hh[i].removeAttribute('data-mt-robin-hide');
                 }
               }
-              var scale = cfg.fontScale;
-              if (typeof scale !== 'number' || !(scale > 0)) scale = 1;
-              if (scale === 1) root.style.removeProperty('zoom');
-              else root.style.zoom = String(scale);
+              root.style.removeProperty('zoom');
+              if (window.__ROBIN_APPLY_FONT_SCALE__) window.__ROBIN_APPLY_FONT_SCALE__();
             })();
             if (typeof window.__ROBIN_ON_SETTINGS__ === 'function') window.__ROBIN_ON_SETTINGS__();
             """.trimIndent(),

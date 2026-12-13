@@ -222,7 +222,10 @@ struct XWebFeedView: View {
           report(r ? r.scrollTop : 0);
           return;
         }
-        if (typeof t.scrollTop === 'number') report(t.scrollTop);
+        if (typeof t.scrollTop === 'number') {
+          if ((t.scrollHeight || 0) <= (t.clientHeight || 0) + 4) return;
+          report(t.scrollTop);
+        }
       }
       window.addEventListener('scroll', fromEvent, true);
       document.addEventListener('scroll', fromEvent, true);

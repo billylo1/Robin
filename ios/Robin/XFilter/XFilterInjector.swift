@@ -75,6 +75,7 @@ enum XFilterInjector {
               }
               var cfg = window.__ROBIN_SETTINGS__ || {};
               root.classList.toggle('mt-hide-page-header', !!cfg.hidePageHeader);
+              root.classList.toggle('mt-hide-for-you', !!cfg.hideForYouTab);
               root.classList.add('mt-hide-compose');
               // Prefer Latest needs TopNavBar; defer CSS hide until filter confirms it.
               if (home && cfg.forceFollowing && cfg.preferLatest) {
@@ -243,6 +244,7 @@ enum XFilterInjector {
           if (home) root.setAttribute('data-mt-home', '1');
           else root.removeAttribute('data-mt-home');
           root.classList.toggle('mt-hide-page-header', !!cfg.hidePageHeader);
+          root.classList.toggle('mt-hide-for-you', !!cfg.hideForYouTab);
           root.classList.add('mt-hide-compose');
           root.classList.toggle('mt-hide-live', !!cfg.hideLiveContent);
           if (home && cfg.forceFollowing && cfg.preferLatest && !window.__ROBIN_LATEST_OK__) {

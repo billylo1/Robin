@@ -402,10 +402,14 @@
     try {
       var isFollowingOp = op === "HomeLatestTimeline";
       var onQualityPath = isQualityFeedPath();
+      var tabKind =
+        isHomePath() && typeof selectedHomeTabKind === "function"
+          ? selectedHomeTabKind()
+          : "";
       var onOtherHomeTab =
         isHomePath() &&
-        typeof selectedHomeTabKind === "function" &&
-        selectedHomeTabKind() === "other";
+        (tabKind === "other" ||
+          (tabKind === "" && Boolean(window.__ROBIN_QUALITY_FEED_ACTIVE__)));
       if (!(isFollowingOp && onOtherHomeTab)) {
         window.__ROBIN_QUALITY_FEED_ACTIVE__ = !isFollowingOp && onQualityPath;
         if (isFollowingOp && typeof resetQualityFeedView === "function") {
@@ -661,6 +665,8 @@
   var qualityHiddenHandles = {};
   var qualityHandleReason = {};
   var qualityCurrentFeedHiddenIds = {};
+  var qualityAppliedHiddenIds = {};
+  var qualityDeferredVisibleIds = {};
   var qualityRevealSlop = false;
   var qualityApplyPendingAfterScroll = false;
   var scrollerNudgeScheduled = false;
@@ -711,6 +717,8 @@
 
   function resetQualityFeedView() {
     qualityCurrentFeedHiddenIds = {};
+    qualityAppliedHiddenIds = {};
+    qualityDeferredVisibleIds = {};
     qualityRevealSlop = false;
   }
 
@@ -720,6 +728,8 @@
     if (mode === "off") {
       qualityRevealSlop = false;
       qualityCurrentFeedHiddenIds = {};
+      qualityAppliedHiddenIds = {};
+      qualityDeferredVisibleIds = {};
     }
     var active = isQualityFeedActive(settings);
     var count = active ? currentQualityHiddenCount() : 0;
@@ -1414,7 +1424,12 @@
       if (!matchFollow && !matchForYou) continue;
 
       var r = t.getBoundingClientRect();
-      if (r.top > 280 || r.height === 0) continue;
+      var hiddenForYou =
+        matchForYou &&
+        (t.getAttribute("data-mt-for-you-tab") === "1" ||
+          (t.style && t.style.display === "none") ||
+          (t.closest && t.closest('[data-mt-for-you-tab="1"]')));
+      if (!hiddenForYou && (r.top > 280 || r.height === 0)) continue;
       if (matchFollow) following = t;
       if (matchForYou) forYou = t;
       if (following && forYou) break;
@@ -1699,13 +1714,38 @@
     } catch (e) {}
   }
 
+  function forYouTabHideTarget(tabEl) {
+    if (!tabEl) return null;
+    var pres =
+      tabEl.closest && tabEl.closest('div[role="presentation"]');
+    if (
+      pres &&
+      pres.querySelectorAll &&
+      pres.querySelectorAll('[role="tab"]').length === 1
+    ) {
+      return pres;
+    }
+    return tabEl;
+  }
+
   function hideForYouTab() {
     var settings = currentSettings();
     var tabs = findHomeTabs();
     if (!tabs.forYou) return;
+    var target = forYouTabHideTarget(tabs.forYou);
     if (settings.hideForYouTab) {
+      if (target) {
+        target.setAttribute("data-mt-for-you-tab", "1");
+        target.style.setProperty("display", "none", "important");
+      }
+      tabs.forYou.setAttribute("data-mt-for-you-tab", "1");
       tabs.forYou.style.setProperty("display", "none", "important");
     } else {
+      if (target) {
+        target.removeAttribute("data-mt-for-you-tab");
+        target.style.removeProperty("display");
+      }
+      tabs.forYou.removeAttribute("data-mt-for-you-tab");
       tabs.forYou.style.removeProperty("display");
     }
   }
@@ -2622,8 +2662,14 @@
     el.removeAttribute("data-mt-quality-revealed");
     el.removeAttribute("data-mt-quality-label");
     el.setAttribute("data-mt-quality-hide", "1");
-    if (statusId) el.setAttribute("data-mt-quality-id", String(statusId));
-    else el.removeAttribute("data-mt-quality-id");
+    if (statusId) {
+      var sid = String(statusId);
+      el.setAttribute("data-mt-quality-id", sid);
+      qualityAppliedHiddenIds[sid] = true;
+      delete qualityDeferredVisibleIds[sid];
+    } else {
+      el.removeAttribute("data-mt-quality-id");
+    }
     syncCellAriaHidden(el);
     updateCellHideDisplay(el);
     if (!wasHidden) nudgeVirtualScroller();
@@ -2757,7 +2803,9 @@
       }
       return false;
     }
-    if (protectScroll && cellIsProtectedForScroll(cell)) {
+    var alreadyHiddenOnce = Boolean(id && qualityAppliedHiddenIds[id]);
+    if (protectScroll && !alreadyHiddenOnce && cellIsProtectedForScroll(cell)) {
+      if (id) qualityDeferredVisibleIds[id] = true;
       cell.removeAttribute("data-mt-quality-revealed");
       cell.removeAttribute("data-mt-quality-label");
       cell.removeAttribute("data-mt-quality-id");
@@ -2806,6 +2854,7 @@
 
   window.__ROBIN_SET_REVEAL_SLOP__ = function (reveal) {
     qualityRevealSlop = Boolean(reveal);
+    if (!qualityRevealSlop) qualityDeferredVisibleIds = {};
     hideQualityPosts(document, false);
     reportQualityStatus();
   };
@@ -3060,6 +3109,7 @@
     if (home) root.setAttribute("data-mt-home", "1");
     else root.removeAttribute("data-mt-home");
     root.classList.toggle("mt-hide-page-header", !!settings.hidePageHeader);
+    root.classList.toggle("mt-hide-for-you", !!settings.hideForYouTab);
     root.classList.add("mt-hide-compose");
     root.classList.toggle("mt-hide-live", !!settings.hideLiveContent);
     // Show Feed Tab: restore category tabs only. TopNavBar / banner stay hidden.
@@ -3572,6 +3622,11 @@
       if (window.__ROBIN_SCALE_LINE_HEIGHT__) scaleFixedLineHeights(scale);
       return;
     }
+    if (window.__ROBIN_CSS_FONT_SCALE__) {
+      if (root.style.zoom) root.style.removeProperty("zoom");
+      scaleCssTextMetrics(scale);
+      return;
+    }
     // zoom:1 still puts the document on Android WebView's zoom path, which
     // rasterizes slower as the feed gets taller. Only zoom when asked.
     if (scale === 1) {
@@ -3583,6 +3638,170 @@
   }
 
   window.__ROBIN_APPLY_FONT_SCALE__ = applyFontScale;
+
+  // Android Chromium's CSS zoom splits offsetHeight/ResizeObserver (unzoomed)
+  // from scrollY/getBoundingClientRect (zoomed), causing X's VirtualScroller
+  // to unmount visible tweets mid-viewport. Scale root font-size (for rem)
+  // and fixed px font-size/line-height rules in CSS instead so layout and
+  // scroll coordinates stay strictly 1:1.
+  var cssFontState = { scale: 1, ruleCount: -1, baseRootPx: 0 };
+  var RE_ROOT_ONLY_SELECTOR = /^\s*(?:html|:root)\s*(?:,\s*(?:html|:root)\s*)*$/i;
+
+  function countCssRulesRecursive(rules) {
+    if (!rules) return 0;
+    var n = 0;
+    for (var i = 0; i < rules.length; i++) {
+      n++;
+      if (rules[i] && rules[i].cssRules) {
+        n += countCssRulesRecursive(rules[i].cssRules);
+      }
+    }
+    return n;
+  }
+
+  function collectScaledFontRules(rules, scale, out) {
+    if (!rules) return;
+    for (var r = 0; r < rules.length; r++) {
+      var rule = rules[r];
+      if (!rule) continue;
+      if (rule.cssRules && !rule.selectorText) {
+        var nested = [];
+        collectScaledFontRules(rule.cssRules, scale, nested);
+        if (nested.length) {
+          var cond =
+            (rule.media && rule.media.mediaText)
+              ? "@media " + rule.media.mediaText
+              : rule.conditionText
+                ? "@supports " + rule.conditionText
+                : "";
+          if (cond) {
+            out.push(cond + "{" + nested.join("\n") + "}");
+          } else {
+            for (var ni = 0; ni < nested.length; ni++) out.push(nested[ni]);
+          }
+        }
+        continue;
+      }
+      if (!rule.selectorText || !rule.style) continue;
+      var sel = rule.selectorText;
+      if (
+        RE_ROOT_ONLY_SELECTOR.test(sel) ||
+        sel.indexOf("robin-caught-up-marker") !== -1 ||
+        sel.indexOf("data-mt-quality") !== -1
+      ) {
+        continue;
+      }
+      var decls = "";
+      var fm = /^([\d.]+)px$/.exec(rule.style.fontSize || "");
+      if (fm) {
+        var fVal = parseFloat(fm[1]);
+        if (fVal > 0) {
+          decls +=
+            "font-size:" + Math.round(fVal * scale * 10) / 10 + "px !important;";
+        }
+      }
+      var lm = /^([\d.]+)px$/.exec(rule.style.lineHeight || "");
+      if (lm) {
+        var lVal = parseFloat(lm[1]);
+        if (lVal > 0) {
+          decls +=
+            "line-height:" +
+            Math.round(lVal * scale * 10) / 10 +
+            "px !important;";
+        }
+      }
+      if (decls) {
+        out.push(sel + "{" + decls + "}");
+      }
+    }
+  }
+
+  function scaleCssTextMetrics(scale) {
+    var sheets = document.styleSheets;
+    var count = 0;
+    if (sheets) {
+      for (var i = 0; i < sheets.length; i++) {
+        var owner = sheets[i] && sheets[i].ownerNode;
+        var oid = owner && owner.id;
+        if (
+          oid === "robin-font-scale" ||
+          oid === "robin-lh-scale" ||
+          oid === "robin-x-filter-css" ||
+          oid === "robin-quality-css"
+        ) {
+          continue;
+        }
+        try {
+          count += countCssRulesRecursive(sheets[i].cssRules);
+        } catch (e) {}
+      }
+    }
+    if (count === cssFontState.ruleCount && scale === cssFontState.scale) return;
+
+    var style = document.getElementById("robin-font-scale");
+    if (!style) {
+      style = document.createElement("style");
+      style.id = "robin-font-scale";
+      (document.head || document.documentElement).appendChild(style);
+    }
+
+    if (scale === 1) {
+      cssFontState.ruleCount = count;
+      cssFontState.scale = 1;
+      style.textContent = "";
+      return;
+    }
+
+    if (!cssFontState.baseRootPx) {
+      var prevCss = style.textContent;
+      if (prevCss) style.textContent = "";
+      var basePx = 15;
+      try {
+        var rootEl = document.documentElement;
+        var inlineFs = rootEl && rootEl.style && rootEl.style.fontSize;
+        var parsedInline = inlineFs ? parseFloat(inlineFs) : NaN;
+        if (parsedInline >= 12 && parsedInline <= 20) {
+          basePx = parsedInline;
+        } else if (rootEl && typeof window.getComputedStyle === "function") {
+          var compFs = parseFloat(window.getComputedStyle(rootEl).fontSize || "");
+          if (compFs >= 12 && compFs <= 20) basePx = compFs;
+        }
+      } catch (e2) {}
+      cssFontState.baseRootPx = basePx;
+    }
+
+    cssFontState.ruleCount = count;
+    cssFontState.scale = scale;
+
+    var out = [
+      "html{font-size:" +
+        Math.round(cssFontState.baseRootPx * scale * 10) / 10 +
+        "px !important;}",
+    ];
+    if (sheets) {
+      for (var s = 0; s < sheets.length; s++) {
+        var owner2 = sheets[s] && sheets[s].ownerNode;
+        var oid2 = owner2 && owner2.id;
+        if (
+          owner2 === style ||
+          oid2 === "robin-font-scale" ||
+          oid2 === "robin-lh-scale" ||
+          oid2 === "robin-x-filter-css" ||
+          oid2 === "robin-quality-css"
+        ) {
+          continue;
+        }
+        var rules;
+        try {
+          rules = sheets[s].cssRules;
+        } catch (e3) {
+          continue;
+        }
+        collectScaledFontRules(rules, scale, out);
+      }
+    }
+    style.textContent = out.join("\n");
+  }
 
   // Mac WebKit's text-size-adjust grows fonts but not fixed px line-heights,
   // so mirror X's `line-height: Npx` rules scaled by the same factor.
@@ -4643,6 +4862,7 @@
       qualitySig: articleEl
         ? currentCellQualitySig(id, handle, settings, qualityActive)
         : "",
+      qualityDeferred: Boolean(articleEl && id && qualityDeferredVisibleIds[id]),
       adSig: currentCellAdSig(id, settings),
       hideFlags: cellHideFlags(cell),
     });
@@ -4704,6 +4924,9 @@
         prev.qualitySig !==
         currentCellQualitySig(prev.id, prev.handle, settings, qualityActive)
       ) {
+        return true;
+      }
+      if (prev.qualityDeferred && !cellIsProtectedForScroll(cell)) {
         return true;
       }
       if (prev.adSig !== currentCellAdSig(prev.id, settings)) {
@@ -5148,9 +5371,21 @@
     } catch (e) {}
   }
 
-  function onFeedScroll() {
+  function onFeedScroll(e) {
     patchAndroidScroller(window.scroller);
     if (!bootRevealed) return;
+    if (applyingPin) return;
+    var target = e && e.target;
+    if (
+      target &&
+      target !== window &&
+      target !== document &&
+      typeof target.scrollHeight === "number" &&
+      typeof target.clientHeight === "number" &&
+      target.scrollHeight <= target.clientHeight + 4
+    ) {
+      return;
+    }
     if (!scrolling) {
       scrolling = true;
       // Drop the document observer for the whole gesture. Its callback runs
@@ -5529,6 +5764,15 @@
     pinUntil = 0;
   }
 
+  function enforceHomeChromeImmediate() {
+    if (!isHomePath()) return;
+    syncPageHeaderFlags();
+    hideForYouTab();
+    chromePassHref = "";
+    hidePageHeaderFallback();
+    notePinChrome();
+  }
+
   function onFeedPathChange(prevHref, nextHref) {
     if (!hrefIsHome(nextHref)) {
       removeCaughtUpMarker();
@@ -5538,9 +5782,15 @@
     // the status page that just unmounted.
     if (hrefIsHome(prevHref) || !hrefIsHome(nextHref)) return;
     freezeUntil = 0;
-    // CSS hides TopNavBar / the home tab list as soon as these flags are set.
-    // Doing it before the pin measures, instead of on the deferred tick.
-    syncPageHeaderFlags();
+    // Immediately re-apply flags + TopNavBar / For You hides before pin measures
+    // and again over the next few frames as React remounts TopNavBar, even if
+    // the user starts scrolling right away.
+    enforceHomeChromeImmediate();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(enforceHomeChromeImmediate);
+    }
+    setTimeout(enforceHomeChromeImmediate, 60);
+    setTimeout(enforceHomeChromeImmediate, 200);
     if (savedScrollY == null && !savedAnchor) return;
     pinChromePending = true;
     beginFeedPin();
@@ -5743,10 +5993,18 @@
     function (e) {
       cancelFactCheck();
       var t = e.target;
-      var el =
-        t && t !== window && t !== document && typeof t.scrollTop === "number"
-          ? t
-          : document.scrollingElement || document.documentElement;
+      var isNonDoc = t && t !== window && t !== document && typeof t.scrollTop === "number";
+      if (
+        isNonDoc &&
+        typeof t.scrollHeight === "number" &&
+        typeof t.clientHeight === "number" &&
+        t.scrollHeight <= t.clientHeight + 4
+      ) {
+        return;
+      }
+      var el = isNonDoc
+        ? t
+        : document.scrollingElement || document.documentElement;
       if (el) lastFeedScroller = el;
       if (pinUntil && Date.now() < pinUntil && isHomePath() && !applyingPin) {
         pinFeedStep();
