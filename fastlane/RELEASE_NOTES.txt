@@ -1,3 +1,4 @@
+Fixed inconsistent feed text size across app restarts and resumes so your chosen text size stays steady, and added a Settings option to choose your Fact Check AI model.
 Fixed feed videos getting stuck on the preview image when tapped, and improved feed filtering and layout stability when scrolling or navigating back.
 Strengthened ad and promoted post filtering across timelines, replies, and search so sponsored posts are reliably blocked.
 Fixed feed filtering losing track of hidden posts or turning blank after scrolling down many pages.

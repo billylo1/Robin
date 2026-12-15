@@ -3624,6 +3624,12 @@
     }
     if (window.__ROBIN_CSS_FONT_SCALE__) {
       if (root.style.zoom) root.style.removeProperty("zoom");
+      if (root.style.getPropertyValue("-webkit-text-size-adjust") !== "100%") {
+        root.style.setProperty("-webkit-text-size-adjust", "100%", "important");
+      }
+      if (root.style.getPropertyValue("text-size-adjust") !== "100%") {
+        root.style.setProperty("text-size-adjust", "100%", "important");
+      }
       scaleCssTextMetrics(scale);
       return;
     }
@@ -3639,13 +3645,28 @@
 
   window.__ROBIN_APPLY_FONT_SCALE__ = applyFontScale;
 
-  // Android Chromium's CSS zoom splits offsetHeight/ResizeObserver (unzoomed)
-  // from scrollY/getBoundingClientRect (zoomed), causing X's VirtualScroller
-  // to unmount visible tweets mid-viewport. Scale root font-size (for rem)
-  // and fixed px font-size/line-height rules in CSS instead so layout and
-  // scroll coordinates stay strictly 1:1.
+  // Scale root font-size (for rem) and fixed px font-size/line-height rules
+  // in CSS instead of CSS zoom or -webkit-text-size-adjust. This keeps layout
+  // and scroll coordinates strictly 1:1 on Android (avoiding VirtualScroller
+  // unmounts) and avoids WebKit's non-deterministic TextAutosizer inflation on
+  // iOS/iPadOS/Mac across restarts and resumes.
   var cssFontState = { scale: 1, ruleCount: -1, baseRootPx: 0 };
   var RE_ROOT_ONLY_SELECTOR = /^\s*(?:html|:root)\s*(?:,\s*(?:html|:root)\s*)*$/i;
+
+  function resolveBaseRootPx() {
+    try {
+      var rootEl = document.documentElement;
+      var inlineFs = rootEl && rootEl.style && rootEl.style.fontSize;
+      var parsedInline = inlineFs ? parseFloat(inlineFs) : NaN;
+      if (parsedInline >= 12 && parsedInline <= 20) {
+        return parsedInline;
+      }
+    } catch (e) {}
+    // X's standard root font-size is 15px. Never fall back to getComputedStyle
+    // during early boot — before X parses <html style="font-size:15px">, the
+    // browser default is 16px, which would randomly inflate fonts by ~7%.
+    return 15;
+  }
 
   function countCssRulesRecursive(rules) {
     if (!rules) return 0;
@@ -3736,40 +3757,41 @@
         } catch (e) {}
       }
     }
-    if (count === cssFontState.ruleCount && scale === cssFontState.scale) return;
-
+    var basePx = resolveBaseRootPx();
     var style = document.getElementById("robin-font-scale");
+    var host = document.head || document.documentElement;
+    var needsMove =
+      !!style &&
+      !!document.head &&
+      (style.parentNode !== document.head ||
+        style !== document.head.lastElementChild);
+
+    if (
+      count === cssFontState.ruleCount &&
+      scale === cssFontState.scale &&
+      basePx === cssFontState.baseRootPx &&
+      !needsMove
+    ) {
+      return;
+    }
+
     if (!style) {
       style = document.createElement("style");
       style.id = "robin-font-scale";
-      (document.head || document.documentElement).appendChild(style);
+      if (host) host.appendChild(style);
+    } else if (needsMove) {
+      document.head.appendChild(style);
     }
 
     if (scale === 1) {
       cssFontState.ruleCount = count;
       cssFontState.scale = 1;
+      cssFontState.baseRootPx = basePx;
       style.textContent = "";
       return;
     }
 
-    if (!cssFontState.baseRootPx) {
-      var prevCss = style.textContent;
-      if (prevCss) style.textContent = "";
-      var basePx = 15;
-      try {
-        var rootEl = document.documentElement;
-        var inlineFs = rootEl && rootEl.style && rootEl.style.fontSize;
-        var parsedInline = inlineFs ? parseFloat(inlineFs) : NaN;
-        if (parsedInline >= 12 && parsedInline <= 20) {
-          basePx = parsedInline;
-        } else if (rootEl && typeof window.getComputedStyle === "function") {
-          var compFs = parseFloat(window.getComputedStyle(rootEl).fontSize || "");
-          if (compFs >= 12 && compFs <= 20) basePx = compFs;
-        }
-      } catch (e2) {}
-      cssFontState.baseRootPx = basePx;
-    }
-
+    cssFontState.baseRootPx = basePx;
     cssFontState.ruleCount = count;
     cssFontState.scale = scale;
 
@@ -6127,6 +6149,10 @@
   } else {
     requestFullPass();
   }
+  window.addEventListener("load", applyFontScale);
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) applyFontScale();
+  });
   setTimeout(requestFullPass, 400);
   setTimeout(requestFullPass, 1200);
   setTimeout(maybeRevealBoot, BOOT_HARD_MS);

@@ -319,6 +319,7 @@ struct XWebFeedView: View {
                 revealFilteredSlop = false
             }
             guard let webView else { return }
+            updateUserScripts(webView: webView, settings: newSettings, fontScale: fontScale.scale)
             XFilterInjector.applySettingsOnly(
                 to: webView,
                 settings: newSettings,
@@ -328,6 +329,7 @@ struct XWebFeedView: View {
         }
         .onChange(of: fontScale.scale) { _, newScale in
             guard let webView else { return }
+            updateUserScripts(webView: webView, settings: filterStore.settings, fontScale: newScale)
             XFilterInjector.applySettingsOnly(
                 to: webView,
                 settings: filterStore.settings,
@@ -404,6 +406,13 @@ struct XWebFeedView: View {
             } else if phase == .active {
                 if didLeaveActive {
                     didLeaveActive = false
+                    if let webView {
+                        XFilterInjector.applySettingsOnly(
+                            to: webView,
+                            settings: filterStore.settings,
+                            fontScale: fontScale.scale
+                        )
+                    }
                     requestNearTopAutoRefresh()
                 }
                 startNearTopPollIfNeeded()

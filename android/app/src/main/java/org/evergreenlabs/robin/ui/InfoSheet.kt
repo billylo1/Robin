@@ -227,7 +227,7 @@ private fun GeneralSettingsGroup() {
 private fun FontSizeRow() {
     val fontScale = AppGraph.fontScale
     val scale by fontScale.scale.collectAsStateWithLifecycle()
-    val percent = remember(scale) { "${(scale * 100f).toInt()}%" }
+    val percent = remember(scale) { "${kotlin.math.round(scale * 100f).toInt()}%" }
     val decreaseDesc = stringResource(R.string.decrease_text_size)
     val increaseDesc = stringResource(R.string.increase_text_size)
     val sizeDesc = stringResource(R.string.text_size_percent, percent)

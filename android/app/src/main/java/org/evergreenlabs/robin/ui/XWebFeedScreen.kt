@@ -1181,6 +1181,12 @@ fun XWebFeedScreen(
         previousForceFollowing = filterSettings.forceFollowing
         val resetPickedTab = prev != null && prev != filterSettings.forceFollowing
         webViewRef?.let {
+            XFilterInjector.install(
+                it,
+                it.context.applicationContext,
+                filterSettings,
+                fontScale,
+            )
             XFilterInjector.applySettingsOnly(
                 it,
                 filterSettings,
@@ -1262,6 +1268,13 @@ fun XWebFeedScreen(
                     isResumed = true
                     if (wasPaused) {
                         wasPaused = false
+                        webViewRef?.let {
+                            XFilterInjector.applySettingsOnly(
+                                it,
+                                liveFilterSettings.value,
+                                liveFontScale.floatValue,
+                            )
+                        }
                         requestNearTopAutoRefresh()
                     }
                 }

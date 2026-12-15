@@ -40,11 +40,10 @@ enum XFilterInjector {
             // see forceMobileLayoutScript. Tab forcing only clicks label-verified tabs.
             \(Self.forceMobileLayoutScript)
             window.__ROBIN_SETTINGS__ = \(settingsJSON);
-            // WKWebView text ignores html zoom (glyphs stay put, line boxes grow);
-            // scale text with -webkit-text-size-adjust instead.
-            window.__ROBIN_TEXT_SIZE_ADJUST__ = true;
-            // Mac text-size-adjust leaves fixed px line-heights unscaled.
-            window.__ROBIN_SCALE_LINE_HEIGHT__ = \(ProcessInfo.processInfo.isiOSAppOnMac);
+            // Scale text metrics deterministically via CSS (font-size + line-height)
+            // and lock text-size-adjust to 100% so WebKit's TextAutosizer cannot
+            // randomly inflate text across restarts, resizes, or resumes.
+            window.__ROBIN_CSS_FONT_SCALE__ = true;
             if (!document.getElementById('robin-x-filter-css')) {
               var s = document.createElement('style');
               s.id = 'robin-x-filter-css';
@@ -77,6 +76,9 @@ enum XFilterInjector {
               root.classList.toggle('mt-hide-page-header', !!cfg.hidePageHeader);
               root.classList.toggle('mt-hide-for-you', !!cfg.hideForYouTab);
               root.classList.add('mt-hide-compose');
+              root.style.removeProperty('zoom');
+              root.style.setProperty('-webkit-text-size-adjust', '100%', 'important');
+              root.style.setProperty('text-size-adjust', '100%', 'important');
               // Prefer Latest needs TopNavBar; defer CSS hide until filter confirms it.
               if (home && cfg.forceFollowing && cfg.preferLatest) {
                 root.setAttribute('data-mt-defer-feed-chrome', '1');
@@ -260,10 +262,10 @@ enum XFilterInjector {
               hh[i].removeAttribute('data-mt-robin-hide');
             }
           }
-          var scale = cfg.fontScale;
-          if (typeof scale !== 'number' || !(scale > 0)) scale = 1;
+          window.__ROBIN_CSS_FONT_SCALE__ = true;
           root.style.removeProperty('zoom');
-          root.style.setProperty('-webkit-text-size-adjust', Math.round(scale * 100) + '%', 'important');
+          root.style.setProperty('-webkit-text-size-adjust', '100%', 'important');
+          root.style.setProperty('text-size-adjust', '100%', 'important');
           if (window.__ROBIN_APPLY_FONT_SCALE__) window.__ROBIN_APPLY_FONT_SCALE__();
         })();
         if (typeof window.__ROBIN_ON_SETTINGS__ === 'function') window.__ROBIN_ON_SETTINGS__();

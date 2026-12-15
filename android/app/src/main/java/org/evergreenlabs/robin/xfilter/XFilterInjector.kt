@@ -3,6 +3,7 @@ package org.evergreenlabs.robin.xfilter
 import android.content.Context
 import android.util.Log
 import android.webkit.WebView
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.BufferedReader
@@ -89,6 +90,8 @@ object XFilterInjector {
                     root.setAttribute('data-mt-defer-feed-chrome', '1');
                   }
                   root.style.removeProperty('zoom');
+                  root.style.setProperty('-webkit-text-size-adjust', '100%', 'important');
+                  root.style.setProperty('text-size-adjust', '100%', 'important');
                 }
               } catch (e) {}
               $js
@@ -107,9 +110,13 @@ object XFilterInjector {
         fontScale: Float = 1f,
     ) {
         val script = buildBootstrapScript(context, settings, fontScale)
+        (webView.getTag(R.id.robin_x_filter_script_handler) as? ScriptHandler)?.let { prev ->
+            runCatching { prev.remove() }
+            webView.setTag(R.id.robin_x_filter_script_handler, null)
+        }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             try {
-                WebViewCompat.addDocumentStartJavaScript(
+                val handler = WebViewCompat.addDocumentStartJavaScript(
                     webView,
                     script,
                     setOf(
@@ -119,6 +126,7 @@ object XFilterInjector {
                         "https://*.twitter.com",
                     ),
                 )
+                webView.setTag(R.id.robin_x_filter_script_handler, handler)
                 Log.i(TAG, "Installed document-start x-filter script")
                 webView.setTag(R.id.robin_x_filter_script, null)
                 return
@@ -189,6 +197,8 @@ object XFilterInjector {
                 }
               }
               root.style.removeProperty('zoom');
+              root.style.setProperty('-webkit-text-size-adjust', '100%', 'important');
+              root.style.setProperty('text-size-adjust', '100%', 'important');
               if (window.__ROBIN_APPLY_FONT_SCALE__) window.__ROBIN_APPLY_FONT_SCALE__();
             })();
             if (typeof window.__ROBIN_ON_SETTINGS__ === 'function') window.__ROBIN_ON_SETTINGS__();
