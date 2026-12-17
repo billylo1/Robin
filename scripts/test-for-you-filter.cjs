@@ -1068,6 +1068,16 @@ async function runTests() {
   assert.deepStrictEqual(enrichedSanitized.urlDomains, ["arxiv.org", "github.com", "docs.rs"]);
   assert.strictEqual(enrichedSanitized.statusesPerDay, 14.4);
   const reqPayload = fnInternal.buildDecisionRequest([enrichedSanitized]);
+  assert.strictEqual(fnInternal.DEFAULT_DECISION_MODEL, "gemini-decision-2");
+  assert.strictEqual(reqPayload.model, "gemini-decision-2");
+  assert.strictEqual(
+    fnInternal.buildDecisionRequest([enrichedSanitized], "gemini-decision-1").model,
+    "gemini-decision-1"
+  );
+  assert.strictEqual(
+    fnInternal.buildDecisionRequest([enrichedSanitized], "gemini-4-carbon").model,
+    "gemini-decision-2"
+  );
   assert(reqPayload.input.includes("mentions=2"));
   assert(reqPayload.input.includes("chars=512"));
   assert(reqPayload.input.includes("posts/day=14.4"));
@@ -1135,6 +1145,212 @@ async function runTests() {
     ],
     "Per-category thresholds, credibility/validity overrides, and aggregator precedence must match spec"
   );
+
+  // 8b. Decision model validation, Remote Config resolution, caching & fallbacks, and [0, 1] noul bounds
+  assert.strictEqual(fnInternal.normalizeDecisionModelId("gemini-decision-2"), "gemini-decision-2");
+  assert.strictEqual(fnInternal.normalizeDecisionModelId("  GEMINI-DECISION-1 "), "gemini-decision-1");
+  assert.strictEqual(
+    fnInternal.normalizeDecisionModelId("gemini-decision-3-preview"),
+    "gemini-decision-3-preview"
+  );
+  assert.strictEqual(fnInternal.normalizeDecisionModelId("gemini-4-hydrogen"), null);
+  assert.strictEqual(fnInternal.normalizeDecisionModelId("gemini-4-carbon"), null);
+  assert.strictEqual(fnInternal.normalizeDecisionModelId(""), null);
+  assert.strictEqual(fnInternal.normalizeDecisionModelId("gemini-decision-2/evil"), null);
+  assert.strictEqual(
+    fnInternal.normalizeDecisionModelId(`gemini-decision-${"a".repeat(60)}`),
+    null
+  );
+
+  // Env override precedence (FEED_QUALITY_DECISION_MODEL & DECISION_MODEL)
+  fnInternal.resetDecisionModelCache();
+  let fetchCalls = 0;
+  assert.strictEqual(
+    await fnInternal.resolveDecisionModel({
+      env: { FEED_QUALITY_DECISION_MODEL: "gemini-decision-1" },
+      fetchTemplate: async () => {
+        fetchCalls++;
+        return {};
+      },
+    }),
+    "gemini-decision-1"
+  );
+  assert.strictEqual(
+    await fnInternal.resolveDecisionModel({
+      env: { DECISION_MODEL: "GEMINI-DECISION-3-PREVIEW" },
+      fetchTemplate: async () => {
+        fetchCalls++;
+        return {};
+      },
+    }),
+    "gemini-decision-3-preview"
+  );
+  assert.strictEqual(fetchCalls, 0, "Valid env override must skip Remote Config lookup");
+
+  // Invalid env override falls through to Remote Config
+  fnInternal.resetDecisionModelCache();
+  let clock = 1000;
+  fetchCalls = 0;
+  assert.strictEqual(
+    await fnInternal.resolveDecisionModel({
+      env: { FEED_QUALITY_DECISION_MODEL: "gemini-4-carbon" },
+      now: () => clock,
+      ttlMs: 5000,
+      fetchTemplate: async () => {
+        fetchCalls++;
+        return {
+          parameters: {
+            [fnInternal.REMOTE_CONFIG_DECISION_MODEL_KEY]: {
+              defaultValue: { value: "gemini-decision-1" },
+            },
+          },
+        };
+      },
+    }),
+    "gemini-decision-1"
+  );
+  assert.strictEqual(fetchCalls, 1);
+
+  // Subsequent calls within TTL hit cache without re-fetching
+  clock = 4000;
+  assert.strictEqual(
+    await fnInternal.resolveDecisionModel({
+      env: {},
+      now: () => clock,
+      ttlMs: 5000,
+      fetchTemplate: async () => {
+        fetchCalls++;
+        return {};
+      },
+    }),
+    "gemini-decision-1"
+  );
+  assert.strictEqual(fetchCalls, 1);
+
+  // After TTL expires, re-fetches (including parameterGroups lookup)
+  clock = 7000;
+  assert.strictEqual(
+    await fnInternal.resolveDecisionModel({
+      env: {},
+      now: () => clock,
+      ttlMs: 5000,
+      fetchTemplate: async () => {
+        fetchCalls++;
+        return {
+          parameterGroups: {
+            feedQuality: {
+              parameters: {
+                [fnInternal.REMOTE_CONFIG_DECISION_MODEL_KEY]: {
+                  defaultValue: { value: "gemini-decision-2" },
+                },
+              },
+            },
+          },
+        };
+      },
+    }),
+    "gemini-decision-2"
+  );
+  assert.strictEqual(fetchCalls, 2);
+
+  // Invalid Remote Config value falls back to DEFAULT_DECISION_MODEL
+  fnInternal.resetDecisionModelCache();
+  assert.strictEqual(
+    await fnInternal.resolveDecisionModel({
+      env: {},
+      now: () => 1000,
+      fetchTemplate: async () => ({
+        parameters: {
+          [fnInternal.REMOTE_CONFIG_DECISION_MODEL_KEY]: {
+            defaultValue: { value: "gemini-4-carbon" },
+          },
+        },
+      }),
+    }),
+    "gemini-decision-2"
+  );
+
+  // Remote Config error falls back to lastValidModel (or DEFAULT_DECISION_MODEL) with cooldown
+  fnInternal.resetDecisionModelCache();
+  clock = 1000;
+  fetchCalls = 0;
+  assert.strictEqual(
+    await fnInternal.resolveDecisionModel({
+      env: {},
+      now: () => clock,
+      errorCooldownMs: 3000,
+      fetchTemplate: async () => {
+        fetchCalls++;
+        throw new Error("network down");
+      },
+    }),
+    "gemini-decision-2"
+  );
+  assert.strictEqual(fetchCalls, 1);
+  clock = 2500;
+  assert.strictEqual(
+    await fnInternal.resolveDecisionModel({
+      env: {},
+      now: () => clock,
+      errorCooldownMs: 3000,
+      fetchTemplate: async () => {
+        fetchCalls++;
+        return {};
+      },
+    }),
+    "gemini-decision-2"
+  );
+  assert.strictEqual(fetchCalls, 1, "Error cooldown must suppress immediate retries");
+
+  // Warm cache preserves lastValidModel across subsequent Remote Config errors
+  fnInternal.resetDecisionModelCache();
+  clock = 1000;
+  await fnInternal.resolveDecisionModel({
+    env: {},
+    now: () => clock,
+    ttlMs: 2000,
+    fetchTemplate: async () => ({
+      parameters: {
+        [fnInternal.REMOTE_CONFIG_DECISION_MODEL_KEY]: {
+          defaultValue: { value: "gemini-decision-1" },
+        },
+      },
+    }),
+  });
+  clock = 4000;
+  assert.strictEqual(
+    await fnInternal.resolveDecisionModel({
+      env: {},
+      now: () => clock,
+      fetchTemplate: async () => {
+        throw new Error("rc error");
+      },
+    }),
+    "gemini-decision-1"
+  );
+
+  // Exact 0.0 and 1.0 noul boundaries (supported by gemini-decision-2)
+  const boundaryVerdicts = fnInternal.parseDecisionVerdicts(
+    [
+      { id: "8101", handle: "exact_zero" },
+      { id: "8102", handle: "exact_one" },
+    ],
+    {
+      answers: {
+        p0_class: { choice: "keep", probabilities: { keep: 1.0 } },
+        p0_account_wide: { noul: 0.0 },
+        p0_unfactual: { noul: 0.0 },
+        p0_bad_argument: { noul: 0.0 },
+        p1_class: { choice: "keep", probabilities: { keep: 0.9 } },
+        p1_account_wide: { noul: 0.0 },
+        p1_unfactual: { noul: 1.0 },
+        p1_bad_argument: { noul: 0.0 },
+      },
+    }
+  );
+  assert.deepStrictEqual(boundaryVerdicts, [
+    { id: "8102", handle: "exact_one", reason: "unfactual_claim", accountWide: false },
+  ]);
 
   // 9. Show/hide filtered slop toggle, reason labels, count status, tab switch & route transitions
   const revEnv = createSandbox({

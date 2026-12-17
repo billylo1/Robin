@@ -4,6 +4,7 @@ const { onRequest } = require("firebase-functions/v2/https");
 const { defineSecret } = require("firebase-functions/params");
 const { initializeApp, getApps } = require("firebase-admin/app");
 const { getAppCheck } = require("firebase-admin/app-check");
+const { getRemoteConfig } = require("firebase-admin/remote-config");
 
 if (!getApps().length) {
   initializeApp();
@@ -11,7 +12,11 @@ if (!getApps().length) {
 
 const geminiApiKey = defineSecret("GEMINI_API_KEY");
 
-const DECISION_MODEL = "gemini-decision-1";
+const DEFAULT_DECISION_MODEL = "gemini-decision-2";
+const REMOTE_CONFIG_DECISION_MODEL_KEY = "feed_quality_decision_model";
+const REMOTE_CONFIG_CACHE_TTL_MS = 5 * 60 * 1000;
+const REMOTE_CONFIG_ERROR_COOLDOWN_MS = 60 * 1000;
+const REMOTE_CONFIG_TIMEOUT_MS = 2000;
 const DECISIONS_ENDPOINT =
   "https://generativelanguage.googleapis.com/v1beta/decisions";
 const MAX_POSTS_PER_BATCH = 20;
@@ -97,7 +102,122 @@ function sanitizePost(raw) {
   };
 }
 
-function buildDecisionRequest(posts) {
+const decisionModelCache = {
+  model: null,
+  lastValidModel: null,
+  expiresAt: 0,
+  inFlight: null,
+};
+
+function resetDecisionModelCache() {
+  decisionModelCache.model = null;
+  decisionModelCache.lastValidModel = null;
+  decisionModelCache.expiresAt = 0;
+  decisionModelCache.inFlight = null;
+}
+
+function normalizeDecisionModelId(raw) {
+  if (typeof raw !== "string") return null;
+  const normalized = raw.trim().toLowerCase();
+  if (!normalized || normalized.length > 64) return null;
+  if (!/^gemini-decision-[a-z0-9][a-z0-9._-]{0,47}$/.test(normalized)) return null;
+  return normalized;
+}
+
+function extractRemoteConfigParam(template, key) {
+  if (!template || typeof template !== "object") return null;
+  const topVal = template.parameters && template.parameters[key]?.defaultValue?.value;
+  if (typeof topVal === "string") return topVal;
+  if (template.parameterGroups && typeof template.parameterGroups === "object") {
+    for (const group of Object.values(template.parameterGroups)) {
+      const groupVal = group && group.parameters && group.parameters[key]?.defaultValue?.value;
+      if (typeof groupVal === "string") return groupVal;
+    }
+  }
+  return null;
+}
+
+async function resolveDecisionModel(options = {}) {
+  const {
+    env = process.env,
+    now = () => Date.now(),
+    fetchTemplate = () => getRemoteConfig().getTemplate(),
+    ttlMs = REMOTE_CONFIG_CACHE_TTL_MS,
+    errorCooldownMs = REMOTE_CONFIG_ERROR_COOLDOWN_MS,
+    timeoutMs = REMOTE_CONFIG_TIMEOUT_MS,
+  } = options;
+
+  const envRaw =
+    (env && (env.FEED_QUALITY_DECISION_MODEL || env.DECISION_MODEL)) || "";
+  if (typeof envRaw === "string" && envRaw.trim()) {
+    const envValid = normalizeDecisionModelId(envRaw);
+    if (envValid) return envValid;
+    console.warn(
+      `Ignoring invalid decision model env override: ${envRaw.trim().slice(0, 64)}`
+    );
+  }
+
+  if (now() < decisionModelCache.expiresAt && decisionModelCache.model) {
+    return decisionModelCache.model;
+  }
+
+  if (!decisionModelCache.inFlight) {
+    decisionModelCache.inFlight = (async () => {
+      let timer = null;
+      try {
+        const template = await Promise.race([
+          Promise.resolve().then(() => fetchTemplate()),
+          new Promise((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error(`Remote Config timed out after ${timeoutMs}ms`)),
+              timeoutMs
+            );
+          }),
+        ]);
+
+        const rawParam = extractRemoteConfigParam(
+          template,
+          REMOTE_CONFIG_DECISION_MODEL_KEY
+        );
+        let resolved = DEFAULT_DECISION_MODEL;
+        if (typeof rawParam === "string" && rawParam.trim()) {
+          const valid = normalizeDecisionModelId(rawParam);
+          if (valid) {
+            resolved = valid;
+            decisionModelCache.lastValidModel = valid;
+          } else {
+            console.warn(
+              `Ignoring invalid Remote Config ${REMOTE_CONFIG_DECISION_MODEL_KEY}: ${rawParam.trim().slice(0, 64)}`
+            );
+          }
+        }
+        decisionModelCache.model = resolved;
+        decisionModelCache.expiresAt = now() + ttlMs;
+        return resolved;
+      } catch (err) {
+        console.warn(
+          "Remote Config decision model lookup failed; using fallback:",
+          err && err.message ? err.message : err
+        );
+        const fallback =
+          decisionModelCache.lastValidModel || DEFAULT_DECISION_MODEL;
+        decisionModelCache.model = fallback;
+        decisionModelCache.expiresAt = now() + errorCooldownMs;
+        return fallback;
+      } finally {
+        if (timer !== null) {
+          clearTimeout(timer);
+        }
+      }
+    })().finally(() => {
+      decisionModelCache.inFlight = null;
+    });
+  }
+
+  return decisionModelCache.inFlight;
+}
+
+function buildDecisionRequest(posts, model = DEFAULT_DECISION_MODEL) {
   const lines = [
     "You are evaluating X (Twitter) posts from an algorithmic 'For You' feed for author quality, factual credibility, and argument validity.",
     "Preserve original human authors sharing real work, ideas, demos, legitimate opinions, skeptical questions, or humor/satire.",
@@ -165,8 +285,10 @@ function buildDecisionRequest(posts) {
     };
   }
 
+  const resolvedModel = normalizeDecisionModelId(model) || DEFAULT_DECISION_MODEL;
+
   return {
-    model: DECISION_MODEL,
+    model: resolvedModel,
     input: lines.join("\n"),
     questions,
   };
@@ -286,7 +408,8 @@ exports.classifyForYouFeed = onRequest(
     }
 
     try {
-      const payload = buildDecisionRequest(posts);
+      const decisionModel = await resolveDecisionModel();
+      const payload = buildDecisionRequest(posts, decisionModel);
       const upstream = await fetch(DECISIONS_ENDPOINT, {
         method: "POST",
         headers: {
@@ -299,7 +422,7 @@ exports.classifyForYouFeed = onRequest(
       if (!upstream.ok) {
         const errText = await upstream.text().catch(() => "");
         console.error(
-          `Decisions API error ${upstream.status}: ${errText.slice(0, 300)}`
+          `Decisions API (${decisionModel}) error ${upstream.status}: ${errText.slice(0, 300)}`
         );
         res.status(502).json({ error: "Upstream decision service error", hidden: [] });
         return;
@@ -316,6 +439,11 @@ exports.classifyForYouFeed = onRequest(
 );
 
 exports._internal = {
+  DEFAULT_DECISION_MODEL,
+  REMOTE_CONFIG_DECISION_MODEL_KEY,
+  normalizeDecisionModelId,
+  resolveDecisionModel,
+  resetDecisionModelCache,
   buildDecisionRequest,
   parseDecisionVerdicts,
   sanitizePost,

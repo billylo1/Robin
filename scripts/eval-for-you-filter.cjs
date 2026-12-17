@@ -5,7 +5,7 @@
  * Tier 1 local heuristics from filter-core.js.
  *
  * Usage:
- *   GEMINI_API_KEY=... node scripts/eval-for-you-filter.cjs
+ *   GEMINI_API_KEY=... node scripts/eval-for-you-filter.cjs [--model gemini-decision-2]
  */
 
 "use strict";
@@ -13,10 +13,38 @@
 const fs = require("fs");
 const path = require("path");
 const {
+  DEFAULT_DECISION_MODEL,
+  normalizeDecisionModelId,
   buildDecisionRequest,
   parseDecisionVerdicts,
   sanitizePost,
 } = require("../functions/index.js")._internal;
+
+function parseModelArg(argv) {
+  for (let i = 2; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--model" && i + 1 < argv.length) {
+      return argv[i + 1];
+    }
+    if (arg.startsWith("--model=")) {
+      return arg.slice("--model=".length);
+    }
+  }
+  return "";
+}
+
+const requestedModel =
+  parseModelArg(process.argv) ||
+  process.env.FEED_QUALITY_DECISION_MODEL ||
+  process.env.DECISION_MODEL ||
+  DEFAULT_DECISION_MODEL;
+const DECISION_MODEL = normalizeDecisionModelId(requestedModel);
+if (!DECISION_MODEL) {
+  console.error(
+    `Invalid decision model "${requestedModel}". Must match gemini-decision-*.`
+  );
+  process.exit(1);
+}
 
 const FEEDS_PATH = path.resolve(__dirname, "feed-credibility/out/feeds.json");
 const DECISIONS_ENDPOINT =
@@ -254,8 +282,8 @@ function evaluateLocalHeuristic(entry) {
   return null;
 }
 
-async function classifyBatchWithDecisions(apiKey, posts) {
-  const payload = buildDecisionRequest(posts);
+async function classifyBatchWithDecisions(apiKey, posts, decisionModel = DECISION_MODEL) {
+  const payload = buildDecisionRequest(posts, decisionModel);
   const started = Date.now();
   const res = await fetch(DECISIONS_ENDPOINT, {
     method: "POST",
@@ -319,11 +347,15 @@ async function runSuite(name, rawPosts, apiKey, labeled = false) {
       `\n(Skipping Tier 2 Decisions API — set GEMINI_API_KEY to evaluate ${tier2Candidates.length} candidates.)`
     );
   } else {
-    console.log(`\n--- Tier 2 (gemini-decision-1, ${tier2Candidates.length} candidates) ---`);
+    console.log(`\n--- Tier 2 (${DECISION_MODEL}, ${tier2Candidates.length} candidates) ---`);
     for (let start = 0; start < tier2Candidates.length; start += BATCH_SIZE) {
       const slice = tier2Candidates.slice(start, start + BATCH_SIZE);
       const batchPosts = slice.map((s) => s.meta);
-      const { data, durationMs } = await classifyBatchWithDecisions(apiKey, batchPosts);
+      const { data, durationMs } = await classifyBatchWithDecisions(
+        apiKey,
+        batchPosts,
+        DECISION_MODEL
+      );
       totalMs += durationMs;
       const inTokens =
         (data.usage && (data.usage.total_input_tokens || data.usage.total_tokens)) || 0;

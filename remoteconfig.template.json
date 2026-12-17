@@ -6,6 +6,13 @@
       },
       "description": "Low-cost Gemini models available for fact-checking. Clients also enforce a denylist blocking expensive tiers (e.g. carbon, argon, pro, ultra).",
       "valueType": "JSON"
+    },
+    "feed_quality_decision_model": {
+      "defaultValue": {
+        "value": "gemini-decision-2"
+      },
+      "description": "Gemini Decisions API model ID used by classifyForYouFeed (must match gemini-decision-*).",
+      "valueType": "STRING"
     }
   }
 }
