@@ -10,8 +10,8 @@ import androidx.compose.ui.graphics.Color
 val BrandBlue = Color(0xFF1D9BF0)
 val ErrorRed = Color(0xFFEF5350)
 val OptimalGreen = Color(0xFF00BA7C)
-/** Header / brand cream (matches launcher mark). */
-val RobinCream = Color(0xFFF5F0E8)
+/** Light-mode header / brand slate-blue (matches launcher mark). */
+val RobinHeaderLight = Color(0xFFEEF3F8)
 /** Dark-mode header chrome (matches DarkColors.surface). */
 val RobinHeaderDark = Color(0xFF15202B)
 /** Robin breast orange-red — used instead of Twitter blue in chrome. */

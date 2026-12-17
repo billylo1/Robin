@@ -171,18 +171,22 @@ struct XWebFeedView: View {
     @State private var filterSettingsWhenInfoOpened: FilterSettings?
     /// True after Settings changed Following / ordering / feed filters until home reloads.
     @State private var pendingFeedSettingsReload = false
-    /// One automatic /home reload per refresh when X paints the welcome empty state.
-    @State private var welcomeAutoRetryUsed = false
+    /// Automatic /home retries per refresh when X paints the "Welcome to X!" / "Let's go!" empty state.
+    @State private var welcomeAutoRetryCount = 0
+    @State private var welcomeRetryTask: Task<Void, Never>?
     @State private var activeFactCheck: FactCheckRequest?
     @State private var qualityFilterActive = false
     @State private var qualityFilteredCount = 0
     @State private var revealFilteredSlop = false
     @State private var reloadGen = 0
 
+    private static let maxWelcomeAutoRetries = 2
+    private static let welcomeRetrySecondBackoffNs: UInt64 = 500_000_000
+
     private static let scrollTopThreshold: CGFloat = 400
     private static let nearTopThreshold: CGFloat = 80
-    /// Matches Android `RobinCream` / launcher mark field.
-    private static let robinCream = Color(red: 0xF5 / 255, green: 0xF0 / 255, blue: 0xE8 / 255)
+    /// Matches Android `RobinHeaderLight` / launcher mark field.
+    private static let robinHeaderLight = Color(red: 0xEE / 255, green: 0xF3 / 255, blue: 0xF8 / 255)
     /// Matches Android `RobinHeaderDark` / DarkColors.surface.
     private static let robinHeaderDark = Color(red: 0x15 / 255, green: 0x20 / 255, blue: 0x2B / 255)
     /// Matches Android `RobinRed` — breast orange-red, not Twitter blue.
@@ -269,6 +273,7 @@ struct XWebFeedView: View {
                     onScroll: handleScroll,
                     onInteract: noteUserInteraction,
                     onWelcomeRetry: retryWelcomeLoad,
+                    onCleanBoot: { welcomeAutoRetryCount = 0 },
                     onFactCheck: { req in activeFactCheck = req },
                     onQualityStatus: { active, count, revealed in
                         qualityFilterActive = active
@@ -304,6 +309,8 @@ struct XWebFeedView: View {
             InfoSheet(onSignOut: {
                 Analytics.track("sign_out")
                 cancelWarmReloadTask()
+                cancelWelcomeRetryTask()
+                welcomeAutoRetryCount = 0
                 showBootCover = true
                 XWebSession.signOut(webView: webView)
             })
@@ -386,6 +393,7 @@ struct XWebFeedView: View {
         .onDisappear {
             stopNearTopPoll()
             cancelWarmReloadTask()
+            cancelWelcomeRetryTask()
             restoreFeedOpacityIfNeeded()
         }
         .onChange(of: scenePhase) { _, phase in
@@ -393,6 +401,7 @@ struct XWebFeedView: View {
                 didLeaveActive = true
                 stopNearTopPoll()
                 cancelWarmReloadTask()
+                cancelWelcomeRetryTask()
                 restoreFeedOpacityIfNeeded()
             } else if phase == .inactive {
                 didLeaveActive = true
@@ -401,6 +410,7 @@ struct XWebFeedView: View {
                 if !ProcessInfo.processInfo.isiOSAppOnMac {
                     stopNearTopPoll()
                     cancelWarmReloadTask()
+                    cancelWelcomeRetryTask()
                     restoreFeedOpacityIfNeeded()
                 }
             } else if phase == .active {
@@ -514,7 +524,7 @@ struct XWebFeedView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(colorScheme == .dark ? Self.robinHeaderDark : Self.robinCream)
+        .background(colorScheme == .dark ? Self.robinHeaderDark : Self.robinHeaderLight)
     }
 
     private func handleScroll(y: CGFloat) {
@@ -648,22 +658,41 @@ struct XWebFeedView: View {
         warmReloadTask = nil
     }
 
+    private func cancelWelcomeRetryTask() {
+        welcomeRetryTask?.cancel()
+        welcomeRetryTask = nil
+    }
+
     /// If a warm reload was interrupted before mtBoot, reset suppress state.
     private func restoreFeedOpacityIfNeeded() {
         cancelWarmReloadTask()
         suppressNextHomeBootCover = false
     }
 
-    /// If a cache-bypassing /home load committed X's "Welcome to X!" empty
-    /// state, load once more under the cover or warm reload state already up.
-    private func retryWelcomeLoad() {
-        guard !welcomeAutoRetryUsed, let webView else { return }
-        welcomeAutoRetryUsed = true
-        NSLog("XWebFeed: welcome interstitial — reloading home once")
+    /// If a /home load committed X's "Welcome to X!" / "Let's go!" empty state,
+    /// retry under the cover or warm reload state (first with default cache, then
+    /// after a brief backoff with cache bypass). Returns true if a retry started.
+    private func retryWelcomeLoad() -> Bool {
+        guard let webView else { return false }
+        guard welcomeAutoRetryCount < Self.maxWelcomeAutoRetries else {
+            NSLog("XWebFeed: welcome interstitial persisted after %d retries", welcomeAutoRetryCount)
+            let attempts = welcomeAutoRetryCount
+            SentrySDK.capture(message: "X DOM: Welcome / Let's go interstitial persisted after auto-retries") { scope in
+                scope.setLevel(.warning)
+                scope.setTag(value: "welcome_interstitial_exhausted", key: "source")
+                scope.setExtra(value: attempts, key: "retriesAttempted")
+            }
+            return false
+        }
+        welcomeAutoRetryCount += 1
+        let attempt = welcomeAutoRetryCount
+        let bypassCache = attempt >= 2
+        NSLog("XWebFeed: welcome interstitial — reloading home (attempt %d, bypassCache=%d)", attempt, bypassCache ? 1 : 0)
         cancelWarmReloadTask()
+        cancelWelcomeRetryTask()
         let request = URLRequest(
             url: xHomeURL,
-            cachePolicy: .reloadIgnoringLocalCacheData,
+            cachePolicy: bypassCache ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy,
             timeoutInterval: 60
         )
         if suppressNextHomeBootCover {
@@ -673,7 +702,16 @@ struct XWebFeedView: View {
             if !showBootCover { showBootCover = true }
             armBootCoverTimeout()
         }
-        webView.load(request)
+        if bypassCache {
+            welcomeRetryTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: Self.welcomeRetrySecondBackoffNs)
+                guard !Task.isCancelled else { return }
+                webView.load(request)
+            }
+        } else {
+            webView.load(request)
+        }
+        return true
     }
 
     private func armBootCoverTimeout() {
@@ -713,9 +751,11 @@ struct XWebFeedView: View {
             return
         }
         reloadGen += 1
+        welcomeAutoRetryCount = 0
         qualityFilteredCount = 0
         revealFilteredSlop = false
         cancelWarmReloadTask()
+        cancelWelcomeRetryTask()
         suppressNextHomeBootCover = false
         updateUserScripts(webView: webView, settings: filterStore.settings, fontScale: fontScale.scale)
         if isReloadableURL(webView.url) {
@@ -740,10 +780,11 @@ struct XWebFeedView: View {
         reloadGen += 1
         let gen = reloadGen
         if markRefresh { lastFeedRefreshAt = Date() }
-        welcomeAutoRetryUsed = false
+        welcomeAutoRetryCount = 0
         qualityFilteredCount = 0
         revealFilteredSlop = false
         cancelWarmReloadTask()
+        cancelWelcomeRetryTask()
         updateUserScripts(webView: webView, settings: filterStore.settings, fontScale: fontScale.scale)
 
         @MainActor
@@ -867,7 +908,8 @@ private struct XWebViewRepresentable: UIViewRepresentable {
     var fontScale: Double
     var onScroll: (CGFloat) -> Void
     var onInteract: () -> Void
-    var onWelcomeRetry: () -> Void
+    var onWelcomeRetry: () -> Bool
+    var onCleanBoot: () -> Void
     var onFactCheck: (FactCheckRequest) -> Void
     var onQualityStatus: (Bool, Int, Bool) -> Void
 
@@ -882,6 +924,7 @@ private struct XWebViewRepresentable: UIViewRepresentable {
             onScroll: onScroll,
             onInteract: onInteract,
             onWelcomeRetry: onWelcomeRetry,
+            onCleanBoot: onCleanBoot,
             onFactCheck: onFactCheck,
             onQualityStatus: onQualityStatus
         )
@@ -957,6 +1000,7 @@ private struct XWebViewRepresentable: UIViewRepresentable {
         context.coordinator.onScroll = onScroll
         context.coordinator.onInteract = onInteract
         context.coordinator.onWelcomeRetry = onWelcomeRetry
+        context.coordinator.onCleanBoot = onCleanBoot
         context.coordinator.onQualityStatus = onQualityStatus
 
         DispatchQueue.main.async {
@@ -972,6 +1016,7 @@ private struct XWebViewRepresentable: UIViewRepresentable {
         context.coordinator.onScroll = onScroll
         context.coordinator.onInteract = onInteract
         context.coordinator.onWelcomeRetry = onWelcomeRetry
+        context.coordinator.onCleanBoot = onCleanBoot
         context.coordinator.onQualityStatus = onQualityStatus
         // Settings / font scale are applied via onChange in XWebFeedView — avoid
         // re-toggling zoom/classes on every SwiftUI pass (causes paint churn).
@@ -1000,7 +1045,8 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
     var liveFontScale: Double
     var onScroll: (CGFloat) -> Void
     var onInteract: () -> Void
-    var onWelcomeRetry: () -> Void
+    var onWelcomeRetry: () -> Bool
+    var onCleanBoot: () -> Void
     var onFactCheck: (FactCheckRequest) -> Void
     var onQualityStatus: (Bool, Int, Bool) -> Void
 
@@ -1008,6 +1054,7 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
     private var rejectBootUntilFreshNonce = false
     private var liveBootNonce = ""
     private var pendingBootNonce: String?
+    private var lastRetriedBootNonce = ""
     private var nonceFetchGen = 0
 
     private var progressObservation: NSKeyValueObservation?
@@ -1033,7 +1080,8 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
         fontScale: Double,
         onScroll: @escaping (CGFloat) -> Void,
         onInteract: @escaping () -> Void,
-        onWelcomeRetry: @escaping () -> Void,
+        onWelcomeRetry: @escaping () -> Bool,
+        onCleanBoot: @escaping () -> Void,
         onFactCheck: @escaping (FactCheckRequest) -> Void,
         onQualityStatus: @escaping (Bool, Int, Bool) -> Void
     ) {
@@ -1046,6 +1094,7 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
         self.onScroll = onScroll
         self.onInteract = onInteract
         self.onWelcomeRetry = onWelcomeRetry
+        self.onCleanBoot = onCleanBoot
         self.onFactCheck = onFactCheck
         self.onQualityStatus = onQualityStatus
     }
@@ -1175,15 +1224,27 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
         }
         if message.name == "mtRetry" {
             let nonce = message.body as? String ?? ""
-            if rejectBootUntilFreshNonce, !liveBootNonce.isEmpty, nonce != liveBootNonce {
+            if (!nonce.isEmpty && nonce == lastRetriedBootNonce) ||
+                (rejectBootUntilFreshNonce && !liveBootNonce.isEmpty && nonce != liveBootNonce)
+            {
                 return
             }
-            // Drop in-flight nonce reads from the welcome document.
-            nonceFetchGen += 1
-            rejectBootUntilFreshNonce = true
-            liveBootNonce = ""
-            pendingBootNonce = nil
-            onWelcomeRetry()
+            if onWelcomeRetry() {
+                // Drop in-flight nonce reads from the welcome document.
+                lastRetriedBootNonce = nonce
+                nonceFetchGen += 1
+                rejectBootUntilFreshNonce = true
+                liveBootNonce = ""
+                pendingBootNonce = nil
+            } else {
+                rejectBootUntilFreshNonce = false
+                pendingBootNonce = nil
+                message.webView?.evaluateJavaScript(
+                    "window.__ROBIN_REVEAL_BOOT__ && window.__ROBIN_REVEAL_BOOT__();",
+                    completionHandler: nil
+                )
+                revealBootCover(cleanBoot: false)
+            }
             return
         }
         if message.name == "mtInteract" {
@@ -1204,9 +1265,12 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
         onScroll(y)
     }
 
-    private func revealBootCover() {
+    private func revealBootCover(cleanBoot: Bool = true) {
         showBootCover = false
         suppressNextHomeBootCover = false
+        if cleanBoot {
+            onCleanBoot()
+        }
     }
 
     /// Learn the new document's boot nonce so a late mtBoot from the welcome page cannot drop the cover.
@@ -1319,6 +1383,11 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
         }
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard webView !== authPopupWebView else { return }
+        noteBootNonce(on: webView)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         syncNavigationState(webView)
         if webView !== authPopupWebView {
@@ -1373,6 +1442,11 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
         didFail navigation: WKNavigation!,
         withError error: Error
     ) {
+        if webView !== authPopupWebView,
+           (error as NSError).code != NSURLErrorCancelled
+        {
+            rejectBootUntilFreshNonce = false
+        }
         print("XWebFeed didFail: \(error.localizedDescription)")
     }
 
@@ -1381,6 +1455,11 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
         didFailProvisionalNavigation navigation: WKNavigation!,
         withError error: Error
     ) {
+        if webView !== authPopupWebView,
+           (error as NSError).code != NSURLErrorCancelled
+        {
+            rejectBootUntilFreshNonce = false
+        }
         print("XWebFeed didFailProvisional: \(error.localizedDescription)")
     }
 

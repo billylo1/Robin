@@ -128,7 +128,7 @@ import kotlin.coroutines.resume
 import org.evergreenlabs.robin.Analytics
 import org.evergreenlabs.robin.AppGraph
 import org.evergreenlabs.robin.R
-import org.evergreenlabs.robin.ui.theme.RobinCream
+import org.evergreenlabs.robin.ui.theme.RobinHeaderLight
 import org.evergreenlabs.robin.ui.theme.RobinHeaderDark
 import org.evergreenlabs.robin.ui.theme.RobinRed
 import org.evergreenlabs.robin.ui.theme.RobinRedLight
@@ -143,6 +143,8 @@ private const val TAG = "XWebFeed"
 private const val X_HOME = "https://x.com/home"
 private const val NEAR_TOP_PX = 80
 private const val SCROLL_TOP_BUTTON_PX = 400
+private const val MAX_WELCOME_AUTO_RETRIES = 2
+private const val WELCOME_RETRY_SECOND_BACKOFF_MS = 500L
 
 private val OPEN_COMPOSE_JS = """
 (function() {
@@ -392,20 +394,26 @@ private class SentryBridge {
  * After a welcome-state reload, ignore `ready` from the document we left.
  * Filter-core stamps each document with `window.__ROBIN_BOOT_NONCE__`.
  */
-private class BootNonceGate {
+internal class BootNonceGate {
     var rejectUntilFresh: Boolean = false
     var liveNonce: String = ""
     var pendingNonce: String? = null
+    var lastRetriedNonce: String = ""
     var fetchGen: Int = 0
 
-    /** @return false when [nonce] belongs to a document we already left. */
-    fun onRetry(nonce: String): Boolean {
+    /** @return false when [nonce] was already retried or belongs to a document we already left. */
+    fun canAcceptRetry(nonce: String): Boolean {
+        if (nonce.isNotEmpty() && nonce == lastRetriedNonce) return false
         if (rejectUntilFresh && liveNonce.isNotEmpty() && nonce != liveNonce) return false
+        return true
+    }
+
+    fun commitRetry(nonce: String) {
+        lastRetriedNonce = nonce
         fetchGen++
         rejectUntilFresh = true
         liveNonce = ""
         pendingNonce = null
-        return true
     }
 
     /** @return true when this boot should reveal the feed now. */
@@ -440,6 +448,7 @@ private class BootNonceGate {
 
     fun clearReject() {
         rejectUntilFresh = false
+        pendingNonce = null
     }
 }
 
@@ -920,6 +929,7 @@ fun XWebFeedScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     var warmReloadJob by remember { mutableStateOf<Job?>(null) }
+    var welcomeRetryJob by remember { mutableStateOf<Job?>(null) }
     val reloadGen = remember { intArrayOf(0) }
     val lastInteractionAtMs = remember { longArrayOf(System.currentTimeMillis()) }
     var isResumed by remember {
@@ -935,16 +945,16 @@ fun XWebFeedScreen(
     var filterSettingsWhenInfoOpened by remember { mutableStateOf<FilterSettings?>(null) }
     /** True after Settings changed Following / ordering / feed filters until home reloads. */
     var pendingFeedSettingsReload by remember { mutableStateOf(false) }
-    /** One automatic /home reload per refresh when X paints the welcome empty state. */
-    var welcomeAutoRetryUsed by remember { mutableStateOf(false) }
+    /** Automatic /home retries per refresh when X paints the "Welcome to X!" / "Let's go!" empty state. */
+    var welcomeAutoRetryCount by remember { mutableIntStateOf(0) }
     var activeFactCheck by remember { mutableStateOf<FactCheckRequest?>(null) }
     var qualityFilterActive by remember { mutableStateOf(false) }
     var qualityFilteredCount by remember { mutableIntStateOf(0) }
     var revealFilteredSlop by remember { mutableStateOf(false) }
     /** Bumped to restart the boot-cover timeout without toggling visibility. */
     var coverDeadline by remember { mutableIntStateOf(0) }
-    val welcomeRetryHolder = remember { mutableStateOf<(() -> Unit)?>(null) }
-    val revealBootHolder = remember { mutableStateOf<(() -> Unit)?>(null) }
+    val welcomeRetryHolder = remember { mutableStateOf<(() -> Boolean)?>(null) }
+    val revealBootHolder = remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
     val bootNonceGate = remember { BootNonceGate() }
     // HTML5 video fullscreen (X often enters fullscreen on tap). Without
     // onShowCustomView the WebView refuses fullscreen and the poster stays up.
@@ -1008,6 +1018,11 @@ fun XWebFeedScreen(
         suppressNextHomeBootCoverState.value = false
     }
 
+    fun cancelWelcomeRetry() {
+        welcomeRetryJob?.cancel()
+        welcomeRetryJob = null
+    }
+
     fun hardReloadFeed(
         warm: Boolean,
         markRefresh: Boolean = true,
@@ -1017,11 +1032,12 @@ fun XWebFeedScreen(
         val wv = webViewRef ?: return
         val gen = ++reloadGen[0]
         if (markRefresh) lastFeedRefreshAtMs = System.currentTimeMillis()
-        welcomeAutoRetryUsed = false
+        welcomeAutoRetryCount = 0
         qualityFilteredCount = 0
         revealFilteredSlop = false
         warmReloadJob?.cancel()
         warmReloadJob = null
+        cancelWelcomeRetry()
 
         fun doLoad() {
             if (gen != reloadGen[0]) return
@@ -1077,9 +1093,11 @@ fun XWebFeedScreen(
             return
         }
         reloadGen[0]++
+        welcomeAutoRetryCount = 0
         qualityFilteredCount = 0
         revealFilteredSlop = false
         cancelWarmReload()
+        cancelWelcomeRetry()
         val previous = wv.settings.cacheMode
         wv.settings.cacheMode = WebSettings.LOAD_NO_CACHE
         if (isReloadableUrl(wv.url)) {
@@ -1091,16 +1109,29 @@ fun XWebFeedScreen(
     }
 
     /**
-     * Cache-bypassing /home sometimes commits X's "Welcome to X!" empty state.
-     * Load once more under the cover or warm reload state already up.
+     * /home sometimes commits X's "Welcome to X!" / "Let's go!" empty state.
+     * Retry under the cover or warm reload state (first with default cache, then
+     * after a brief backoff with cache bypass). Returns true if a retry started.
      */
-    fun retryWelcomeLoad() {
-        if (welcomeAutoRetryUsed) return
-        val wv = webViewRef ?: return
-        welcomeAutoRetryUsed = true
-        Log.i(TAG, "welcome interstitial — reloading home once")
+    fun retryWelcomeLoad(): Boolean {
+        val wv = webViewRef ?: return false
+        if (welcomeAutoRetryCount >= MAX_WELCOME_AUTO_RETRIES) {
+            val attempts = welcomeAutoRetryCount
+            Log.w(TAG, "welcome interstitial persisted after $attempts retries")
+            Sentry.captureMessage("X DOM: Welcome / Let's go interstitial persisted after auto-retries") { scope ->
+                scope.level = SentryLevel.WARNING
+                scope.setTag("source", "welcome_interstitial_exhausted")
+                scope.setExtra("retriesAttempted", attempts.toString())
+            }
+            return false
+        }
+        welcomeAutoRetryCount++
+        val attempt = welcomeAutoRetryCount
+        val bypassCache = attempt >= 2
+        Log.i(TAG, "welcome interstitial — reloading home (attempt=$attempt, bypassCache=$bypassCache)")
         warmReloadJob?.cancel()
         warmReloadJob = null
+        cancelWelcomeRetry()
         if (suppressNextHomeBootCoverState.value) {
             warmReloadJob = scope.launch {
                 delay(5_500)
@@ -1112,10 +1143,22 @@ fun XWebFeedScreen(
             wv.alpha = 0f
             coverDeadline++
         }
-        val previous = wv.settings.cacheMode
-        wv.settings.cacheMode = WebSettings.LOAD_NO_CACHE
-        wv.loadUrl(X_HOME)
-        wv.post { wv.settings.cacheMode = previous }
+        if (bypassCache) {
+            welcomeRetryJob = scope.launch {
+                delay(WELCOME_RETRY_SECOND_BACKOFF_MS)
+                val currentWv = webViewRef ?: return@launch
+                val previous = currentWv.settings.cacheMode
+                currentWv.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                currentWv.loadUrl(X_HOME)
+                currentWv.post { currentWv.settings.cacheMode = previous }
+            }
+        } else {
+            val previous = wv.settings.cacheMode
+            wv.settings.cacheMode = WebSettings.LOAD_DEFAULT
+            wv.loadUrl(X_HOME)
+            wv.post { wv.settings.cacheMode = previous }
+        }
+        return true
     }
 
     fun flushPendingFeedSettingsReloadIfNeeded() {
@@ -1263,6 +1306,7 @@ fun XWebFeedScreen(
                     wasPaused = true
                     isResumed = false
                     cancelWarmReload()
+                    cancelWelcomeRetry()
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     isResumed = true
@@ -1285,6 +1329,7 @@ fun XWebFeedScreen(
         onDispose {
             warmReloadJob?.cancel()
             warmReloadJob = null
+            cancelWelcomeRetry()
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
@@ -1320,15 +1365,18 @@ fun XWebFeedScreen(
         }
     }
 
-    fun revealBoot() {
+    fun revealBoot(cleanBoot: Boolean = true) {
         showBootCover = false
         suppressNextHomeBootCoverState.value = false
+        if (cleanBoot) {
+            welcomeAutoRetryCount = 0
+        }
         webViewRef?.alpha = 1f
         warmReloadJob?.cancel()
         warmReloadJob = null
     }
     welcomeRetryHolder.value = { retryWelcomeLoad() }
-    revealBootHolder.value = { revealBoot() }
+    revealBootHolder.value = { cleanBoot -> revealBoot(cleanBoot) }
 
     BackHandler(enabled = isVideoFullscreen) {
         videoFullscreen.dismiss()
@@ -1337,7 +1385,7 @@ fun XWebFeedScreen(
         webViewRef?.goBack()
     }
 
-    val headerBg = if (isSystemInDarkTheme()) RobinHeaderDark else RobinCream
+    val headerBg = if (isSystemInDarkTheme()) RobinHeaderDark else RobinHeaderLight
     val headerAccent = if (isSystemInDarkTheme()) RobinRedLight else RobinRed
     Column(modifier = modifier.fillMaxSize()) {
         // Compact custom header (TopAppBar paints through status bars and reads too tall).
@@ -1553,10 +1601,22 @@ fun XWebFeedScreen(
                     addJavascriptInterface(
                         BootBridge(
                             onReady = { nonce ->
-                                if (bootNonceGate.onBoot(nonce)) revealBootHolder.value?.invoke()
+                                if (bootNonceGate.onBoot(nonce)) revealBootHolder.value?.invoke(true)
                             },
                             onRetry = { nonce ->
-                                if (bootNonceGate.onRetry(nonce)) welcomeRetryHolder.value?.invoke()
+                                if (bootNonceGate.canAcceptRetry(nonce)) {
+                                    val started = welcomeRetryHolder.value?.invoke() == true
+                                    if (started) {
+                                        bootNonceGate.commitRetry(nonce)
+                                    } else {
+                                        bootNonceGate.clearReject()
+                                        webViewRef?.evaluateJavascript(
+                                            "window.__ROBIN_REVEAL_BOOT__ && window.__ROBIN_REVEAL_BOOT__();",
+                                            null,
+                                        )
+                                        revealBootHolder.value?.invoke(false)
+                                    }
+                                }
                             },
                         ),
                         "RobinBoot",
@@ -1975,6 +2035,15 @@ fun XWebFeedScreen(
 
                         override fun onPageCommitVisible(view: WebView?, url: String?) {
                             super.onPageCommitVisible(view, url)
+                            view?.let {
+                                val nonceGen = bootNonceGate.noteNavigationFinished()
+                                it.evaluateJavascript("window.__ROBIN_BOOT_NONCE__||''") { raw ->
+                                    val nonce = raw?.trim()?.removeSurrounding("\"") ?: ""
+                                    if (bootNonceGate.onDocumentNonce(nonceGen, nonce)) {
+                                        revealBootHolder.value?.invoke(true)
+                                    }
+                                }
+                            }
                             if (!showBootCover) {
                                 view?.alpha = 1f
                             }
@@ -1987,7 +2056,7 @@ fun XWebFeedScreen(
                                 it.evaluateJavascript("window.__ROBIN_BOOT_NONCE__||''") { raw ->
                                     val nonce = raw?.trim()?.removeSurrounding("\"") ?: ""
                                     if (bootNonceGate.onDocumentNonce(nonceGen, nonce)) {
-                                        revealBootHolder.value?.invoke()
+                                        revealBootHolder.value?.invoke(true)
                                     }
                                 }
                                 it.evaluateJavascript(SCROLL_PROBE_JS, null)
@@ -2066,6 +2135,8 @@ fun XWebFeedScreen(
             onDismiss = { chrome.setInfoPresented(false) },
             onSignOut = {
                 cancelWarmReload()
+                cancelWelcomeRetry()
+                welcomeAutoRetryCount = 0
                 showBootCoverState.value = true
                 signOutOfX(webViewRef)
             },

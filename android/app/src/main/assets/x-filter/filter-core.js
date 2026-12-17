@@ -579,9 +579,11 @@
         return p.then(function (res) {
           if (op) {
             noteHomeRequest(op, url, body);
-            homeResponseSeen = true;
           }
-          if (!res || typeof res.clone !== "function") return res;
+          if (!res || typeof res.clone !== "function") {
+            if (op) homeResponseSeen = true;
+            return res;
+          }
           return res
             .clone()
             .text()
@@ -590,6 +592,7 @@
                 ? processPromotedGraphQLText(txt, shouldHidePromotedNow())
                 : { text: txt, modified: false };
               if (qOp) collectHomeTimelineData(qOp, out.text);
+              if (op) homeResponseSeen = true;
               if (!out.modified) return res;
               if (typeof Response === "function" && res instanceof Response) {
                 var headers =
@@ -633,6 +636,7 @@
               return res;
             })
             .catch(function () {
+              if (op) homeResponseSeen = true;
               return res;
             });
         });
@@ -4176,6 +4180,14 @@
     trackViewedPosts();
   }
 
+  window.__ROBIN_REVEAL_BOOT__ = function () {
+    if (bootRevealed) return;
+    bootRevealed = true;
+    bootReadyAt = Date.now();
+    var root = document.documentElement;
+    if (root) root.setAttribute("data-mt-boot-ready", "1");
+  };
+
   function hasLoginCta() {
     return !!(
       document.querySelector('[data-testid="loginButton"]') ||
@@ -4184,32 +4196,111 @@
     );
   }
 
+  function normalizeWelcomeText(s) {
+    return String(s || "")
+      .replace(/[\u2018\u2019\u2032\u02bc]/g, "'")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+  }
+
+  function isLetsGoLabel(t) {
+    return t === "let's go" || t === "let's go!" || t === "lets go" || t === "lets go!";
+  }
+
+  function isExcludedChromeNode(el) {
+    return !!(
+      el &&
+      el.closest &&
+      el.closest(
+        '[role="tablist"], [role="tab"], [data-testid="TopNavBar"], header[role="banner"], nav, aside, [data-testid="sidebarColumn"]'
+      )
+    );
+  }
+
   /**
-   * Logged-in empty home X paints after some cache-bypassing /home loads:
-   * "Welcome to X!" / "Let's go!". A second document load returns the timeline.
+   * Logged-in empty home X paints after some /home loads:
+   * "Welcome to X!" / "Let's go!". A follow-up document load returns the timeline.
    * Other empty states (protected account, errors) are not this interstitial.
    */
   function isWelcomeInterstitial() {
     if (!isHomePath()) return false;
     if (document.querySelector('article[data-testid="tweet"]')) return false;
+    if (hasLoginCta()) return false;
+
     var nodes = document.querySelectorAll(
-      '[data-testid="emptyState"], [data-testid="empty_state_header_text"], [data-testid="empty_state_body_text"]'
+      '[data-testid="emptyState"], [data-testid="empty_state_header_text"], [data-testid="empty_state_body_text"], [data-testid="empty_state_button_text"]'
     );
     for (var i = 0; i < nodes.length; i++) {
-      var t = (nodes[i].textContent || "").replace(/\s+/g, " ").toLowerCase();
-      if (t.indexOf("welcome to x") !== -1 || t.indexOf("welcome to twitter") !== -1) {
+      var t = normalizeWelcomeText(nodes[i].textContent);
+      if (
+        t.indexOf("welcome to x") !== -1 ||
+        t.indexOf("welcome to twitter") !== -1 ||
+        t.indexOf("welcome to your timeline") !== -1 ||
+        t.indexOf("people and topics to follow") !== -1 ||
+        t.indexOf("best place to see what's happening") !== -1 ||
+        t.indexOf("when you follow people") !== -1 ||
+        isLetsGoLabel(t)
+      ) {
         return true;
       }
-      if (t.indexOf("people and topics to follow") !== -1) return true;
+      if (
+        nodes[i].getAttribute &&
+        nodes[i].getAttribute("data-testid") === "emptyState" &&
+        (t.indexOf("let's go") !== -1 ||
+          !!nodes[i].querySelector('a[href*="/i/connect_people"]'))
+      ) {
+        return true;
+      }
     }
-    var heads = document.querySelectorAll("h1, h2, [role='heading']");
-    for (var h = 0; h < heads.length && h < 8; h++) {
-      var ht = (heads[h].textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+
+    var scope =
+      document.querySelector('[data-testid="primaryColumn"]') ||
+      document.querySelector('main[role="main"]') ||
+      document;
+    var heads = scope.querySelectorAll("h1, h2, h3, [role='heading']");
+    for (var h = 0; h < heads.length && h < 40; h++) {
+      if (isExcludedChromeNode(heads[h])) continue;
+      var ht = normalizeWelcomeText(heads[h].textContent);
       if (
         ht === "welcome to x!" ||
         ht === "welcome to x" ||
         ht === "welcome to twitter!" ||
-        ht === "welcome to twitter"
+        ht === "welcome to twitter" ||
+        ht === "welcome to your timeline!" ||
+        ht === "welcome to your timeline" ||
+        isLetsGoLabel(ht)
+      ) {
+        return true;
+      }
+    }
+
+    var ctaRoot =
+      document.querySelector('[data-testid="primaryColumn"]') ||
+      document.querySelector('main[role="main"]') ||
+      document.body;
+    if (ctaRoot) {
+      var ctas = ctaRoot.querySelectorAll(
+        'a, button, [role="button"], [role="link"]'
+      );
+      for (var c = 0; c < ctas.length && c < 80; c++) {
+        if (isExcludedChromeNode(ctas[c])) continue;
+        if (isLetsGoLabel(normalizeWelcomeText(ctas[c].textContent))) {
+          return true;
+        }
+      }
+    }
+
+    var dialogs = document.querySelectorAll('[role="dialog"]');
+    for (var d = 0; d < dialogs.length && d < 8; d++) {
+      var dt = normalizeWelcomeText(dialogs[d].textContent);
+      if (
+        dt.indexOf("let's go") !== -1 &&
+        (dt.indexOf("welcome to x") !== -1 ||
+          dt.indexOf("welcome to twitter") !== -1 ||
+          dt.indexOf("welcome to your timeline") !== -1 ||
+          dt.indexOf("people and topics to follow") !== -1 ||
+          dt.indexOf("best place to see what's happening") !== -1)
       ) {
         return true;
       }
@@ -4219,16 +4310,40 @@
 
   var welcomeSeenAt = 0;
   var welcomeRetrySent = false;
-  var WELCOME_RETRY_AFTER_MS = 1500;
+  var welcomeRetryTimer = null;
+  var welcomeHardFallbackScheduled = false;
+  var WELCOME_RETRY_AFTER_MS = 1000;
 
-  function maybeRetryWelcome() {
-    if (welcomeRetrySent || !isHomePath()) return;
-    if (!isWelcomeInterstitial()) {
-      welcomeSeenAt = 0;
+  function clearWelcomeRetryTimer() {
+    if (welcomeRetryTimer) {
+      clearTimeout(welcomeRetryTimer);
+      welcomeRetryTimer = null;
+    }
+  }
+
+  function maybeRetryWelcome(forceNow) {
+    if (welcomeRetrySent || !isHomePath()) {
+      clearWelcomeRetryTimer();
       return;
     }
-    if (!welcomeSeenAt) welcomeSeenAt = Date.now();
-    if (Date.now() - welcomeSeenAt < WELCOME_RETRY_AFTER_MS) return;
+    if (!isWelcomeInterstitial()) {
+      welcomeSeenAt = 0;
+      clearWelcomeRetryTimer();
+      return;
+    }
+    var now = Date.now();
+    if (!welcomeSeenAt) welcomeSeenAt = now;
+    var remaining = WELCOME_RETRY_AFTER_MS - (now - welcomeSeenAt);
+    if (!forceNow && remaining > 0) {
+      if (!welcomeRetryTimer) {
+        welcomeRetryTimer = setTimeout(function () {
+          welcomeRetryTimer = null;
+          maybeRetryWelcome(false);
+        }, remaining + 20);
+      }
+      return;
+    }
+    clearWelcomeRetryTimer();
     welcomeRetrySent = true;
     notifyWelcomeRetry();
   }
@@ -4269,6 +4384,16 @@
     // Hard timeout still reveals a real empty account. A welcome retry's
     // stale mtBoot is ignored by the host via bootNonce.
     if (elapsed >= BOOT_HARD_MS) {
+      if (isHomePath() && isWelcomeInterstitial()) {
+        if (!welcomeRetrySent) maybeRetryWelcome(true);
+        if (elapsed < BOOT_HARD_MS + 2000) {
+          if (!welcomeHardFallbackScheduled) {
+            welcomeHardFallbackScheduled = true;
+            setTimeout(maybeRevealBoot, BOOT_HARD_MS + 2050 - elapsed);
+          }
+          return false;
+        }
+      }
       if (
         isHomePath() &&
         !hasFeedContent() &&
@@ -5231,7 +5356,12 @@
     }
 
     autoClickNewPostsPill();
-    maybeRetryWelcome();
+    if (isHomePath() && document.querySelector('article[data-testid="tweet"]')) {
+      welcomeRetrySent = false;
+      welcomeSeenAt = 0;
+      clearWelcomeRetryTimer();
+    }
+    maybeRetryWelcome(false);
     maybeRevealBoot();
     notePinChrome();
     checkDOMHealth();
@@ -5798,11 +5928,16 @@
   function onFeedPathChange(prevHref, nextHref) {
     if (!hrefIsHome(nextHref)) {
       removeCaughtUpMarker();
+      welcomeSeenAt = 0;
+      clearWelcomeRetryTimer();
     }
     // Only when a post (or other non-home route) is popped back to the feed.
     // The snapshot was taken on the feed itself; re-reading here would sample
     // the status page that just unmounted.
     if (hrefIsHome(prevHref) || !hrefIsHome(nextHref)) return;
+    welcomeRetrySent = false;
+    welcomeSeenAt = 0;
+    clearWelcomeRetryTimer();
     freezeUntil = 0;
     // Immediately re-apply flags + TopNavBar / For You hides before pin measures
     // and again over the next few frames as React remounts TopNavBar, even if

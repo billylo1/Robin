@@ -1,1 +1,1 @@
-Fixed inconsistent feed text size across app restarts and resumes so your chosen text size stays steady, and added a Settings option to choose your Fact Check AI model.
+Automatically detects and recovers when X shows the "Welcome to X!" / "Let's go!" screen instead of your home feed, refreshes the Robin app icon and light-mode header, and upgrades Smart AI filtering.
