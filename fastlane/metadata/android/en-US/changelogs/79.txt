@@ -1,0 +1,1 @@
+Improved home feed loading and recovery across more languages, fixed hidden-header tab detection, and reduced false-positive diagnostic reports when offline or in the background.

@@ -1,1 +1,1 @@
-Improved long-press fact-checking so single taps no longer trigger it accidentally, and added faster background updates for feed filtering improvements between app releases.
+Improved home feed loading and recovery across more languages, fixed hidden-header tab detection, and reduced false-positive diagnostic reports when offline or in the background.

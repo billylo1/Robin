@@ -1195,11 +1195,17 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
                   let msg = dict["message"] as? String, !msg.isEmpty else { return }
             let levelStr = (dict["level"] as? String ?? "warning").lowercased()
             let extra = dict["extra"] as? [String: Any] ?? [:]
+            let tag = (extra["tag"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let fingerprintKey = tag.isEmpty ? msg : tag
             NSLog("XWebFeed DOM Diagnostic [%@]: %@ %@", levelStr, msg, extra)
             let level: SentryLevel = levelStr == "error" ? .error : .warning
             SentrySDK.capture(message: msg) { scope in
                 scope.setLevel(level)
                 scope.setTag(value: "dom_diagnostic", key: "source")
+                if !tag.isEmpty {
+                    scope.setTag(value: tag, key: "dom_diagnostic_tag")
+                }
+                scope.setFingerprint(["dom_diagnostic", fingerprintKey])
                 for (k, v) in extra {
                     scope.setExtra(value: v, key: k)
                 }

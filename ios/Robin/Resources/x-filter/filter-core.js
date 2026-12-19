@@ -1380,17 +1380,43 @@
       l === "abonnements" ||
       l.indexOf("abonnements") !== -1 ||
       l === "siguiendo" ||
-      l.indexOf("siguiendo") !== -1
+      l.indexOf("siguiendo") !== -1 ||
+      l === "正在关注" ||
+      l.indexOf("正在关注") !== -1 ||
+      l === "正在關注" ||
+      l.indexOf("正在關注") !== -1 ||
+      l === "folge ich" ||
+      l.indexOf("folge ich") !== -1 ||
+      l === "seguiti" ||
+      l.indexOf("seguiti") !== -1 ||
+      l === "팔로잉" ||
+      l.indexOf("팔로잉") !== -1 ||
+      l === "вы читаете" ||
+      l.indexOf("вы читаете") !== -1
     );
   }
 
   function isForYouLabel(label) {
+    if (!label) return false;
+    var l = label.toLowerCase().trim();
     return (
-      label === "for you" ||
-      label === "おすすめ" ||
-      label === "para ti" ||
-      label === "pour vous" ||
-      label.indexOf("for you") !== -1
+      l === "for you" ||
+      l === "おすすめ" ||
+      l === "para ti" ||
+      l === "para você" ||
+      l === "para voce" ||
+      l === "pour vous" ||
+      l === "为你推荐" ||
+      l === "為你推薦" ||
+      l === "für dich" ||
+      l === "per te" ||
+      l === "추천" ||
+      l === "для вас" ||
+      l.indexOf("for you") !== -1 ||
+      l.indexOf("para você") !== -1 ||
+      l.indexOf("para voce") !== -1 ||
+      l.indexOf("为你推荐") !== -1 ||
+      l.indexOf("為你推薦") !== -1
     );
   }
 
@@ -1428,12 +1454,23 @@
       if (!matchFollow && !matchForYou) continue;
 
       var r = t.getBoundingClientRect();
+      var hiddenByRobin =
+        t.getAttribute("data-mt-robin-hide") === "1" ||
+        !!(t.closest && t.closest('[data-mt-robin-hide="1"]')) ||
+        !!(
+          document.documentElement &&
+          document.documentElement.classList &&
+          document.documentElement.classList.contains("mt-hide-page-header") &&
+          !document.documentElement.hasAttribute("data-mt-defer-feed-chrome") &&
+          t.closest &&
+          t.closest("div[data-testid='ScrollSnap-List'][role='tablist']")
+        );
       var hiddenForYou =
         matchForYou &&
         (t.getAttribute("data-mt-for-you-tab") === "1" ||
           (t.style && t.style.display === "none") ||
           (t.closest && t.closest('[data-mt-for-you-tab="1"]')));
-      if (!hiddenForYou && (r.top > 280 || r.height === 0)) continue;
+      if (!hiddenForYou && !hiddenByRobin && (r.top > 280 || r.height === 0)) continue;
       if (matchFollow) following = t;
       if (matchForYou) forYou = t;
       if (following && forYou) break;
@@ -3191,11 +3228,13 @@
       inline.focus();
       return true;
     }
-    reportToSentry(
-      "X DOM: No compose button or input found in DOM; falling back to synthetic link",
-      "warning",
-      { tag: "compose_missing_button" }
-    );
+    if (!isAuthOrOnboardingPath() && !hasLoginCta()) {
+      reportToSentry(
+        "X DOM: No compose button or input found in DOM; falling back to synthetic link",
+        "warning",
+        { tag: "compose_missing_button" }
+      );
+    }
     var a = document.createElement("a");
     a.href = "/compose/post";
     a.style.display = "none";
@@ -4089,6 +4128,37 @@
     } catch (e) {}
   }
 
+  function isFeedEnvironmentReportable() {
+    if (typeof document !== "undefined" && document.hidden) return false;
+    if (
+      typeof navigator !== "undefined" &&
+      typeof navigator.onLine === "boolean" &&
+      !navigator.onLine
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  function isFeedLoading() {
+    try {
+      var scope =
+        document.querySelector('[data-testid="primaryColumn"]') ||
+        document.querySelector('main[role="main"]') ||
+        document;
+      var spinners = scope.querySelectorAll(
+        '[role="progressbar"], [data-testid="spinner"], [aria-busy="true"]'
+      );
+      for (var i = 0; i < spinners.length; i++) {
+        var r = spinners[i].getBoundingClientRect
+          ? spinners[i].getBoundingClientRect()
+          : null;
+        if (!r || (r.width > 0 && r.height > 0)) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
   // --- DOM Diagnostic & Sentry Telemetry Bridge ---
   var reportedSentryKeys = {};
   function reportToSentry(message, level, extra) {
@@ -4097,6 +4167,7 @@
       if (reportedSentryKeys[dedupeKey]) return;
       reportedSentryKeys[dedupeKey] = true;
 
+      var settings = typeof currentSettings === "function" ? currentSettings() : {};
       var payload = {
         message: message,
         level: level || "warning",
@@ -4105,8 +4176,27 @@
             url: location.href,
             pathname: location.pathname,
             bootElapsedMs: Date.now() - (bootStart || 0),
-            hasFeedContent: typeof hasFeedContent === "function" ? hasFeedContent() : false,
+            docHidden: typeof document !== "undefined" ? !!document.hidden : false,
+            readyState:
+              typeof document !== "undefined" ? document.readyState || "" : "",
+            online:
+              typeof navigator !== "undefined" &&
+              typeof navigator.onLine === "boolean"
+                ? navigator.onLine
+                : null,
+            hasPrimaryColumn: !!document.querySelector(
+              '[data-testid="primaryColumn"]'
+            ),
+            hasFeedContent:
+              typeof hasFeedContent === "function" ? hasFeedContent() : false,
             hasTweets: !!document.querySelector('article[data-testid="tweet"]'),
+            hasEmptyState: !!document.querySelector('[data-testid="emptyState"]'),
+            hasErrorDetail: !!document.querySelector('[data-testid="error-detail"]'),
+            hasProgressBar: isFeedLoading(),
+            hidePageHeader: !!(settings && settings.hidePageHeader),
+            latestOk: !!window.__ROBIN_LATEST_OK__,
+            lang:
+              (document.documentElement && document.documentElement.lang) || "",
           },
           extra || {}
         ),
@@ -4188,11 +4278,27 @@
     if (root) root.setAttribute("data-mt-boot-ready", "1");
   };
 
+  function isAuthOrOnboardingPath() {
+    var p = (location.pathname || "").toLowerCase();
+    return (
+      p.indexOf("/i/flow/") === 0 ||
+      p.indexOf("/i/jf/") === 0 ||
+      p === "/login" ||
+      p.indexOf("/login/") === 0 ||
+      p === "/signup" ||
+      p.indexOf("/signup/") === 0 ||
+      p === "/account/access"
+    );
+  }
+
   function hasLoginCta() {
     return !!(
       document.querySelector('[data-testid="loginButton"]') ||
       document.querySelector('a[href*="/i/flow/login"]') ||
-      document.querySelector('a[href*="/i/flow/signup"]')
+      document.querySelector('a[href*="/i/flow/signup"]') ||
+      document.querySelector('a[href*="/i/jf/onboarding"]') ||
+      document.querySelector('a[href="/login"]') ||
+      document.querySelector('input[autocomplete="username"]')
     );
   }
 
@@ -4204,8 +4310,104 @@
       .toLowerCase();
   }
 
+  var WELCOME_HEADER_PHRASES = [
+    "welcome to x",
+    "welcome to twitter",
+    "welcome to your timeline",
+    "bem-vindo ao x",
+    "bem vindo ao x",
+    "bem-vindo ao twitter",
+    "bem-vindo à sua timeline",
+    "bem-vindo a sua timeline",
+    "te damos la bienvenida a x",
+    "bienvenido a x",
+    "bienvenida a x",
+    "bienvenue sur x",
+    "bienvenue sur twitter",
+    "willkommen bei x",
+    "benvenuto su x",
+    "xへようこそ",
+    "欢迎来到 x",
+    "欢迎来到x",
+    "欢迎使用 x",
+    "欢迎使用x",
+    "歡迎來到 x",
+    "歡迎來到x",
+    "x에 오신 것을 환영합니다",
+  ];
+
+  var WELCOME_BODY_PHRASES = [
+    "people and topics to follow",
+    "best place to see what's happening",
+    "when you follow people",
+    "melhor lugar para ver o que está acontecendo",
+    "pessoas e tópicos para seguir",
+    "quando você segue pessoas",
+    "el mejor lugar para ver qué está pasando",
+    "personas y temas que seguir",
+    "le meilleur endroit pour voir ce qui se passe",
+  ];
+
+  function matchesAnyPhrase(text, phrases) {
+    for (var i = 0; i < phrases.length; i++) {
+      if (text.indexOf(phrases[i]) !== -1) return true;
+    }
+    return false;
+  }
+
+  function isWelcomeHeaderExact(t) {
+    for (var i = 0; i < WELCOME_HEADER_PHRASES.length; i++) {
+      var p = WELCOME_HEADER_PHRASES[i];
+      if (t === p || t === p + "!") return true;
+    }
+    return false;
+  }
+
   function isLetsGoLabel(t) {
-    return t === "let's go" || t === "let's go!" || t === "lets go" || t === "lets go!";
+    return (
+      t === "let's go" ||
+      t === "let's go!" ||
+      t === "lets go" ||
+      t === "lets go!" ||
+      t === "vamos lá" ||
+      t === "vamos lá!" ||
+      t === "vamos la" ||
+      t === "vamos la!" ||
+      t === "vamos" ||
+      t === "vamos!" ||
+      t === "empezar" ||
+      t === "empezar!" ||
+      t === "c'est parti" ||
+      t === "c'est parti!" ||
+      t === "los geht's" ||
+      t === "los geht's!" ||
+      t === "los gehts" ||
+      t === "iniziamo" ||
+      t === "iniziamo!" ||
+      t === "はじめましょう" ||
+      t === "さあ、始めよう" ||
+      t === "开始使用" ||
+      t === "開始使用" ||
+      t === "开始吧" ||
+      t === "開始吧" ||
+      t === "시작하기" ||
+      t === "시작하기!"
+    );
+  }
+
+  function hasLetsGoPhrase(t) {
+    return (
+      t.indexOf("let's go") !== -1 ||
+      t.indexOf("vamos lá") !== -1 ||
+      t.indexOf("vamos la") !== -1 ||
+      t.indexOf("c'est parti") !== -1 ||
+      t.indexOf("los geht's") !== -1 ||
+      t.indexOf("iniziamo") !== -1 ||
+      t.indexOf("はじめましょう") !== -1 ||
+      t.indexOf("开始使用") !== -1 ||
+      t.indexOf("開始使用") !== -1 ||
+      t.indexOf("시작하기") !== -1
+    );
   }
 
   function isExcludedChromeNode(el) {
@@ -4234,12 +4436,8 @@
     for (var i = 0; i < nodes.length; i++) {
       var t = normalizeWelcomeText(nodes[i].textContent);
       if (
-        t.indexOf("welcome to x") !== -1 ||
-        t.indexOf("welcome to twitter") !== -1 ||
-        t.indexOf("welcome to your timeline") !== -1 ||
-        t.indexOf("people and topics to follow") !== -1 ||
-        t.indexOf("best place to see what's happening") !== -1 ||
-        t.indexOf("when you follow people") !== -1 ||
+        matchesAnyPhrase(t, WELCOME_HEADER_PHRASES) ||
+        matchesAnyPhrase(t, WELCOME_BODY_PHRASES) ||
         isLetsGoLabel(t)
       ) {
         return true;
@@ -4247,7 +4445,7 @@
       if (
         nodes[i].getAttribute &&
         nodes[i].getAttribute("data-testid") === "emptyState" &&
-        (t.indexOf("let's go") !== -1 ||
+        (hasLetsGoPhrase(t) ||
           !!nodes[i].querySelector('a[href*="/i/connect_people"]'))
       ) {
         return true;
@@ -4262,15 +4460,7 @@
     for (var h = 0; h < heads.length && h < 40; h++) {
       if (isExcludedChromeNode(heads[h])) continue;
       var ht = normalizeWelcomeText(heads[h].textContent);
-      if (
-        ht === "welcome to x!" ||
-        ht === "welcome to x" ||
-        ht === "welcome to twitter!" ||
-        ht === "welcome to twitter" ||
-        ht === "welcome to your timeline!" ||
-        ht === "welcome to your timeline" ||
-        isLetsGoLabel(ht)
-      ) {
+      if (isWelcomeHeaderExact(ht) || isLetsGoLabel(ht)) {
         return true;
       }
     }
@@ -4295,12 +4485,9 @@
     for (var d = 0; d < dialogs.length && d < 8; d++) {
       var dt = normalizeWelcomeText(dialogs[d].textContent);
       if (
-        dt.indexOf("let's go") !== -1 &&
-        (dt.indexOf("welcome to x") !== -1 ||
-          dt.indexOf("welcome to twitter") !== -1 ||
-          dt.indexOf("welcome to your timeline") !== -1 ||
-          dt.indexOf("people and topics to follow") !== -1 ||
-          dt.indexOf("best place to see what's happening") !== -1)
+        hasLetsGoPhrase(dt) &&
+        (matchesAnyPhrase(dt, WELCOME_HEADER_PHRASES) ||
+          matchesAnyPhrase(dt, WELCOME_BODY_PHRASES))
       ) {
         return true;
       }
@@ -4396,9 +4583,12 @@
       }
       if (
         isHomePath() &&
+        isFeedEnvironmentReportable() &&
+        !isAuthOrOnboardingPath() &&
         !hasFeedContent() &&
         !hasLoginCta() &&
-        !isWelcomeInterstitial()
+        !isWelcomeInterstitial() &&
+        !isFeedLoading()
       ) {
         var tabs = typeof findHomeTabs === "function" ? findHomeTabs() : {};
         reportToSentry(
@@ -5370,34 +5560,82 @@
 
   var reportedTabsMissing = false;
   var reportedCellsMissing = false;
-  function checkDOMHealth() {
-    if (!isHomePath()) return;
-    if (hasLoginCta() || isWelcomeInterstitial()) return;
+  var cellsEmptySince = 0;
+  var tabsMissingSince = 0;
+  var DOM_HEALTH_TABS_SETTLE_MS = 8000;
+  var DOM_HEALTH_TABS_SUSTAIN_MS = 3000;
+  var DOM_HEALTH_EMPTY_SUSTAIN_MS = 5000;
 
-    // Check tabs after settle period (4 seconds)
-    if (!reportedTabsMissing && Date.now() - bootStart >= 4000) {
+  function resetDOMHealthTimers() {
+    cellsEmptySince = 0;
+    tabsMissingSince = 0;
+  }
+
+  function checkDOMHealth() {
+    if (reportedTabsMissing && reportedCellsMissing) return;
+    if (
+      !isHomePath() ||
+      !isFeedEnvironmentReportable() ||
+      isAuthOrOnboardingPath() ||
+      hasLoginCta() ||
+      isWelcomeInterstitial()
+    ) {
+      resetDOMHealthTimers();
+      return;
+    }
+
+    var now = Date.now();
+    var ready =
+      typeof document === "undefined" ||
+      !document.readyState ||
+      document.readyState === "complete";
+    if (!ready || isFeedLoading()) {
+      resetDOMHealthTimers();
+      return;
+    }
+
+    // Check tabs after settle period (8 seconds) and sustained absence (3 seconds)
+    if (!reportedTabsMissing && now - bootStart >= DOM_HEALTH_TABS_SETTLE_MS) {
       var tabs = typeof findHomeTabs === "function" ? findHomeTabs() : {};
       if (!tabs.following && !tabs.forYou) {
-        reportedTabsMissing = true;
-        reportToSentry(
-          "X DOM: Following/For You tabs not found on home feed",
-          "warning",
-          { tag: "home_tabs_missing" }
-        );
+        if (!tabsMissingSince) tabsMissingSince = now;
+        if (now - tabsMissingSince >= DOM_HEALTH_TABS_SUSTAIN_MS) {
+          reportedTabsMissing = true;
+          reportToSentry(
+            "X DOM: Following/For You tabs not found on home feed",
+            "warning",
+            { tag: "home_tabs_missing", tabsFound: false }
+          );
+        }
+      } else {
+        tabsMissingSince = 0;
       }
     }
 
-    // Check cells/tweets after boot revealed + 3 seconds
-    if (!reportedCellsMissing && bootRevealed && Date.now() - bootReadyAt >= 3000) {
-      var tweets = document.querySelectorAll('article[data-testid="tweet"]');
-      var cells = document.querySelectorAll('[data-testid="cellInnerDiv"]');
-      if (tweets.length === 0 && cells.length === 0) {
-        reportedCellsMissing = true;
-        reportToSentry(
-          "X DOM: No tweets or cellInnerDiv containers found on home feed after boot",
-          "warning",
-          { tag: "timeline_empty_cells" }
-        );
+    // Check sustained empty cells/tweets after boot revealed + 3 seconds
+    if (!reportedCellsMissing && bootRevealed && now - bootReadyAt >= 3000) {
+      var hasTweet = !!document.querySelector('article[data-testid="tweet"]');
+      var hasCell =
+        hasTweet || !!document.querySelector('[data-testid="cellInnerDiv"]');
+      var emptyOk =
+        !!document.querySelector('[data-testid="emptyState"]') ||
+        !!document.querySelector('[data-testid="error-detail"]');
+      if (!hasCell && !emptyOk) {
+        if (!cellsEmptySince) cellsEmptySince = now;
+        if (now - cellsEmptySince >= DOM_HEALTH_EMPTY_SUSTAIN_MS) {
+          reportedCellsMissing = true;
+          var cellTabs = typeof findHomeTabs === "function" ? findHomeTabs() : {};
+          reportToSentry(
+            "X DOM: No tweets or cellInnerDiv containers found on home feed after boot",
+            "warning",
+            {
+              tag: "timeline_empty_cells",
+              tabsFound: !!(cellTabs.following || cellTabs.forYou),
+            }
+          );
+        }
+      } else {
+        cellsEmptySince = 0;
       }
     }
   }
@@ -5926,6 +6164,7 @@
   }
 
   function onFeedPathChange(prevHref, nextHref) {
+    resetDOMHealthTimers();
     if (!hrefIsHome(nextHref)) {
       removeCaughtUpMarker();
       welcomeSeenAt = 0;
@@ -6320,6 +6559,9 @@
   setInterval(function () {
     patchAndroidScroller(window.scroller);
     noteLocation(location.href);
+    if ((!reportedTabsMissing || !reportedCellsMissing) && isHomePath()) {
+      checkDOMHealth();
+    }
   }, 500);
 
   // --- In-App Automated Performance Benchmark Harness ---
@@ -6393,7 +6635,8 @@
   }
   window.addEventListener("load", applyFontScale);
   document.addEventListener("visibilitychange", function () {
-    if (!document.hidden) applyFontScale();
+    if (document.hidden) resetDOMHealthTimers();
+    else applyFontScale();
   });
   setTimeout(requestFullPass, 400);
   setTimeout(requestFullPass, 1200);

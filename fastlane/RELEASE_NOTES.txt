@@ -1,3 +1,4 @@
+Improved home feed loading and recovery across more languages, fixed hidden-header tab detection, and reduced false-positive diagnostic reports when offline or in the background.
 Improved long-press fact-checking so single taps no longer trigger it accidentally, and added faster background updates for feed filtering improvements between app releases.
 Automatically detects and recovers when X shows the "Welcome to X!" / "Let's go!" screen instead of your home feed, refreshes the Robin app icon and light-mode header, and upgrades Smart AI filtering.
 Fixed inconsistent feed text size across app restarts and resumes so your chosen text size stays steady, and added a Settings option to choose your Fact Check AI model.

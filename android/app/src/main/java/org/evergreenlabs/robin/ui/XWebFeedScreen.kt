@@ -375,10 +375,16 @@ private class SentryBridge {
                 val levelStr = json.optString("level", "warning").lowercase()
                 val level = if (levelStr == "error") SentryLevel.ERROR else SentryLevel.WARNING
                 val extra = json.optJSONObject("extra")
+                val tag = extra?.optString("tag", "")?.trim().orEmpty()
+                val fingerprintKey = tag.ifEmpty { message }
                 Log.w("RobinSentry", "DOM Diagnostic [$levelStr]: $message ${extra ?: ""}")
                 Sentry.captureMessage(message) { scope ->
                     scope.level = level
                     scope.setTag("source", "dom_diagnostic")
+                    if (tag.isNotEmpty()) {
+                        scope.setTag("dom_diagnostic_tag", tag)
+                    }
+                    scope.setFingerprint(listOf("dom_diagnostic", fingerprintKey))
                     extra?.keys()?.forEach { key ->
                         scope.setExtra(key, extra.opt(key)?.toString() ?: "")
                     }
