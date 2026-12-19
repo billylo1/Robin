@@ -3169,12 +3169,15 @@
         }
       }
     }
-    // Keep TopNavBar visible until X is confirmed loading HomeLatestTimeline.
+    // Keep TopNavBar visible until X is confirmed loading HomeLatestTimeline,
+    // or until boot settles so the header cannot stay stuck visible forever
+    // on X's newer mobile shell where HomeTimeline signals differ.
     var deferChrome =
       home &&
       !!settings.forceFollowing &&
       !!settings.preferLatest &&
-      !window.__ROBIN_LATEST_OK__;
+      !window.__ROBIN_LATEST_OK__ &&
+      !(bootRevealed && !findSortSheetRoot());
     if (deferChrome) root.setAttribute("data-mt-defer-feed-chrome", "1");
     else root.removeAttribute("data-mt-defer-feed-chrome");
   }
@@ -3248,6 +3251,8 @@
   var chromePassHref = "";
   var TOP_CHROME_TABLIST =
     '[data-testid="ScrollSnap-List"], [data-testid="ScrollSnap-SwipeableList"], [role="tablist"]';
+  var TOP_CHROME_ROOTS =
+    '[data-testid="TopNavBar"], header[role="banner"], main header.x-page-header-surface';
 
   function rootContainsTablist(root) {
     return !!(root && root.querySelector && root.querySelector(TOP_CHROME_TABLIST));
@@ -3291,9 +3296,7 @@
   }
 
   function topChromeSettled() {
-    var roots = document.querySelectorAll(
-      '[data-testid="TopNavBar"], header[role="banner"]'
-    );
+    var roots = document.querySelectorAll(TOP_CHROME_ROOTS);
     if (!roots.length) return true;
     for (var i = 0; i < roots.length; i++) {
       var root = roots[i];
@@ -3434,7 +3437,8 @@
     var deferFeedChrome =
       !!currentSettings().forceFollowing &&
       !!currentSettings().preferLatest &&
-      !window.__ROBIN_LATEST_OK__;
+      !window.__ROBIN_LATEST_OK__ &&
+      !(bootRevealed && !findSortSheetRoot());
 
     // Steady-state scrolling used to re-run the layout walk below on every
     // mutation. Once chrome is hidden for this URL, a couple of selectors
@@ -3468,12 +3472,9 @@
     // Avatar / logo / Subscribe. Skip while Latest still needs that control.
     // Do not blank a container that holds the category tab strip.
     if (!deferFeedChrome) {
-      var bar = document.querySelector('[data-testid="TopNavBar"]');
-      if (bar) hideTopChromeRoot(bar);
-      var banners = document.querySelectorAll('header[role="banner"]');
-      for (var bi = 0; bi < banners.length; bi++) {
-        if (banners[bi] === bar) continue;
-        hideTopChromeRoot(banners[bi]);
+      var chromeRoots = document.querySelectorAll(TOP_CHROME_ROOTS);
+      for (var cr = 0; cr < chromeRoots.length; cr++) {
+        hideTopChromeRoot(chromeRoots[cr]);
       }
     }
 
@@ -4266,6 +4267,8 @@
       } catch (e) {}
     }
     notifyBootReady();
+    syncPageHeaderFlags();
+    hidePageHeaderFallback();
     updateCaughtUpMarker();
     trackViewedPosts();
   }
@@ -4276,6 +4279,8 @@
     bootReadyAt = Date.now();
     var root = document.documentElement;
     if (root) root.setAttribute("data-mt-boot-ready", "1");
+    syncPageHeaderFlags();
+    hidePageHeaderFallback();
   };
 
   function isAuthOrOnboardingPath() {

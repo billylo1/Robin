@@ -41,7 +41,8 @@ a[href*="quick_promote_web"],
  * a readable cap) instead of X's phone-narrow column.
  */
 html[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-feed-chrome="1"]) [data-testid="TopNavBar"]:not(:has([data-testid="ScrollSnap-List"])):not(:has([role="tablist"])),
-html[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-feed-chrome="1"]) header[role="banner"]:not(:has([data-testid="ScrollSnap-List"])):not(:has([role="tablist"])) {
+html[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-feed-chrome="1"]) header[role="banner"]:not(:has([data-testid="ScrollSnap-List"])):not(:has([role="tablist"])),
+html[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-feed-chrome="1"]) main header.x-page-header-surface:not(:has([data-testid="ScrollSnap-List"])):not(:has([role="tablist"])) {
   display: none !important;
 }
 
@@ -52,7 +53,9 @@ html[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-
 html[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-feed-chrome="1"]) [data-testid="TopNavBar"]:has([data-testid="ScrollSnap-List"], [role="tablist"]) > :not([data-testid="ScrollSnap-List"]):not([role="tablist"]):not(:has([data-testid="ScrollSnap-List"], [role="tablist"])):not(:has(article[data-testid="tweet"])),
 html[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-feed-chrome="1"]) [data-testid="TopNavBar"] :has([data-testid="ScrollSnap-List"], [role="tablist"]) > :not([data-testid="ScrollSnap-List"]):not([role="tablist"]):not(:has([data-testid="ScrollSnap-List"], [role="tablist"])):not(:has(article[data-testid="tweet"])),
 html[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-feed-chrome="1"]) header[role="banner"]:has([data-testid="ScrollSnap-List"], [role="tablist"]) > :not([data-testid="ScrollSnap-List"]):not([role="tablist"]):not(:has([data-testid="ScrollSnap-List"], [role="tablist"])):not(:has(article[data-testid="tweet"])),
-html[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-feed-chrome="1"]) header[role="banner"] :has([data-testid="ScrollSnap-List"], [role="tablist"]) > :not([data-testid="ScrollSnap-List"]):not([role="tablist"]):not(:has([data-testid="ScrollSnap-List"], [role="tablist"])):not(:has(article[data-testid="tweet"])) {
+html[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-feed-chrome="1"]) header[role="banner"] :has([data-testid="ScrollSnap-List"], [role="tablist"]) > :not([data-testid="ScrollSnap-List"]):not([role="tablist"]):not(:has([data-testid="ScrollSnap-List"], [role="tablist"])):not(:has(article[data-testid="tweet"])),
+html[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-feed-chrome="1"]) main header.x-page-header-surface:has([data-testid="ScrollSnap-List"], [role="tablist"]) > :not([data-testid="ScrollSnap-List"]):not([role="tablist"]):not(:has([data-testid="ScrollSnap-List"], [role="tablist"])):not(:has(article[data-testid="tweet"])),
+html[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-feed-chrome="1"]) main header.x-page-header-surface :has([data-testid="ScrollSnap-List"], [role="tablist"]) > :not([data-testid="ScrollSnap-List"]):not([role="tablist"]):not(:has([data-testid="ScrollSnap-List"], [role="tablist"])):not(:has(article[data-testid="tweet"])) {
   display: none !important;
 }
 
