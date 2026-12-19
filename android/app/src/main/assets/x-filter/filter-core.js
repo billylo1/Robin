@@ -3207,6 +3207,21 @@
         markRobinHide(a);
       }
     }
+    // New X mobile shell FAB: <div class="pointer-events-none sticky ..."><button aria-label="Post" ...>
+    var fabButtons = document.querySelectorAll('button[aria-label="Post"]');
+    for (var fi = 0; fi < fabButtons.length; fi++) {
+      var fb = fabButtons[fi];
+      if (fb.getAttribute("data-mt-robin-hide") === "1") continue;
+      var fp = fb.parentElement;
+      if (!fp) continue;
+      var fpStyle = window.getComputedStyle(fp);
+      if (fpStyle.position !== "sticky" && fpStyle.position !== "fixed") continue;
+      if (fpStyle.pointerEvents !== "none") continue;
+      var fr = fb.getBoundingClientRect();
+      if (fr.width >= 40 && fr.width <= 72 && fr.height >= 40 && fr.height <= 72 && fr.right > window.innerWidth - 100 && fr.bottom > window.innerHeight - 200) {
+        markRobinHide(fp);
+      }
+    }
   }
 
   function openComposeModal() {

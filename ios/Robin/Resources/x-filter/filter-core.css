@@ -157,7 +157,9 @@ html.mt-hide-compose a[data-testid="SideNav_NewTweet_Button"],
 html.mt-hide-compose [data-testid="FloatingActionButton_compose"],
 html.mt-hide-compose a[href="/compose/post"],
 html.mt-hide-compose a[href="/compose/tweet"],
-html.mt-hide-compose a[href="/compose/post/"] {
+html.mt-hide-compose a[href="/compose/post/"],
+html.mt-hide-compose button[aria-label="Post"].pointer-events-auto.size-12,
+html.mt-hide-compose div.pointer-events-none.sticky:has(> button[aria-label="Post"]) {
   display: none !important;
 }
 
