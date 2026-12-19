@@ -68,7 +68,7 @@
 		E7DCF4F26AAD3D386F5BCCD7 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
 		F3E22E8D646E250837757F79 /* Robin.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Robin.entitlements; sourceTree = "<group>"; };
 		FB76E59A7154998AEA2DEA8E /* Robin.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Robin.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		"TEMP_0E3BBFAC-C3B2-4D9D-BF25-5C50BA1602B8" /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
+		"TEMP_EF9ACF2A-1426-45F9-8BA9-0A140F2DC522" /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -186,10 +186,10 @@
 			path = Resources;
 			sourceTree = "<group>";
 		};
-		"TEMP_4737D611-49F2-4994-AF5F-FCCF0422A06C" /* ios */ = {
+		"TEMP_AD3585A4-4100-4033-BD62-0185DB8E304A" /* ios */ = {
 			isa = PBXGroup;
 			children = (
-				"TEMP_0E3BBFAC-C3B2-4D9D-BF25-5C50BA1602B8" /* Config.xcconfig */,
+				"TEMP_EF9ACF2A-1426-45F9-8BA9-0A140F2DC522" /* Config.xcconfig */,
 			);
 			path = ios;
 			sourceTree = "<group>";
@@ -314,7 +314,7 @@
 				CODE_SIGN_ENTITLEMENTS = Robin/Robin.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 92;
+				CURRENT_PROJECT_VERSION = 93;
 				DEVELOPMENT_TEAM = X5J5T5UT6J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Robin/Info.plist;
@@ -340,7 +340,7 @@
 				CODE_SIGN_ENTITLEMENTS = Robin/RobinRelease.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 92;
+				CURRENT_PROJECT_VERSION = 93;
 				DEVELOPMENT_TEAM = X5J5T5UT6J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Robin/Info.plist;
@@ -360,7 +360,7 @@
 		};
 		C47C3DAB46D9040153520C7E /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_0E3BBFAC-C3B2-4D9D-BF25-5C50BA1602B8" /* Config.xcconfig */;
+			baseConfigurationReference = "TEMP_EF9ACF2A-1426-45F9-8BA9-0A140F2DC522" /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -418,7 +418,7 @@
 		};
 		D80246C00E14E3392654CD99 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_0E3BBFAC-C3B2-4D9D-BF25-5C50BA1602B8" /* Config.xcconfig */;
+			baseConfigurationReference = "TEMP_EF9ACF2A-1426-45F9-8BA9-0A140F2DC522" /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;

@@ -179,9 +179,12 @@ struct XWebFeedView: View {
     @State private var qualityFilteredCount = 0
     @State private var revealFilteredSlop = false
     @State private var reloadGen = 0
+    @State private var rightEdgeSwipeOffset: CGFloat = 0
+    @State private var rightEdgeSwipeReady = false
 
     private static let maxWelcomeAutoRetries = 2
     private static let welcomeRetrySecondBackoffNs: UInt64 = 500_000_000
+    fileprivate static let rightEdgeSwipeThreshold: CGFloat = 72
 
     private static let scrollTopThreshold: CGFloat = 400
     private static let nearTopThreshold: CGFloat = 80
@@ -279,9 +282,47 @@ struct XWebFeedView: View {
                         qualityFilterActive = active
                         qualityFilteredCount = count
                         revealFilteredSlop = revealed
+                    },
+                    onRightEdgeSwipeChange: { offset, ready in
+                        if offset == 0 {
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                rightEdgeSwipeOffset = 0
+                                rightEdgeSwipeReady = false
+                            }
+                        } else {
+                            rightEdgeSwipeOffset = offset
+                            rightEdgeSwipeReady = ready
+                        }
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if rightEdgeSwipeOffset > 0 {
+                    let clamped = min(rightEdgeSwipeOffset, 96)
+                    let progress = min(1, rightEdgeSwipeOffset / Self.rightEdgeSwipeThreshold)
+                    HStack {
+                        Spacer()
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(rightEdgeSwipeReady ? Color.white : Color.primary)
+                            .frame(width: 40, height: 40)
+                            .background(
+                                Circle()
+                                    .fill(
+                                        rightEdgeSwipeReady
+                                            ? headerAccent
+                                            : Color(.secondarySystemBackground).opacity(0.95)
+                                    )
+                                    .shadow(color: .black.opacity(0.18), radius: 6, x: -2, y: 2)
+                            )
+                            .scaleEffect(rightEdgeSwipeReady ? 1.05 : (0.75 + 0.25 * progress))
+                            .opacity(Double(min(1, progress * 1.4)))
+                            .offset(x: 44 - clamped * 0.72)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
 
                 if showBootCover {
                     Color(.systemBackground)
@@ -915,6 +956,7 @@ private struct XWebViewRepresentable: UIViewRepresentable {
     var onCleanBoot: () -> Void
     var onFactCheck: (FactCheckRequest) -> Void
     var onQualityStatus: (Bool, Int, Bool) -> Void
+    var onRightEdgeSwipeChange: (CGFloat, Bool) -> Void
 
     func makeCoordinator() -> XWebViewCoordinator {
         XWebViewCoordinator(
@@ -929,7 +971,8 @@ private struct XWebViewRepresentable: UIViewRepresentable {
             onWelcomeRetry: onWelcomeRetry,
             onCleanBoot: onCleanBoot,
             onFactCheck: onFactCheck,
-            onQualityStatus: onQualityStatus
+            onQualityStatus: onQualityStatus,
+            onRightEdgeSwipeChange: onRightEdgeSwipeChange
         )
     }
 
@@ -997,6 +1040,16 @@ private struct XWebViewRepresentable: UIViewRepresentable {
             wv.isInspectable = true
         }
 
+        let rightEdgeBack = UIScreenEdgePanGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(XWebViewCoordinator.handleRightEdgeBack(_:))
+        )
+        rightEdgeBack.edges = .right
+        rightEdgeBack.delegate = context.coordinator
+        rightEdgeBack.isEnabled = false
+        wv.addGestureRecognizer(rightEdgeBack)
+        context.coordinator.rightEdgeBackGesture = rightEdgeBack
+
         context.coordinator.observe(wv)
         context.coordinator.liveSettings = settings
         context.coordinator.liveFontScale = fontScale
@@ -1005,6 +1058,7 @@ private struct XWebViewRepresentable: UIViewRepresentable {
         context.coordinator.onWelcomeRetry = onWelcomeRetry
         context.coordinator.onCleanBoot = onCleanBoot
         context.coordinator.onQualityStatus = onQualityStatus
+        context.coordinator.onRightEdgeSwipeChange = onRightEdgeSwipeChange
 
         DispatchQueue.main.async {
             webView = wv
@@ -1021,6 +1075,7 @@ private struct XWebViewRepresentable: UIViewRepresentable {
         context.coordinator.onWelcomeRetry = onWelcomeRetry
         context.coordinator.onCleanBoot = onCleanBoot
         context.coordinator.onQualityStatus = onQualityStatus
+        context.coordinator.onRightEdgeSwipeChange = onRightEdgeSwipeChange
         // Settings / font scale are applied via onChange in XWebFeedView — avoid
         // re-toggling zoom/classes on every SwiftUI pass (causes paint churn).
     }
@@ -1039,7 +1094,7 @@ private struct XWebViewRepresentable: UIViewRepresentable {
 }
 
 @MainActor
-final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIGestureRecognizerDelegate {
     @Binding var pageURL: URL?
     @Binding var progress: Double
     @Binding var showBootCover: Bool
@@ -1052,6 +1107,11 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
     var onCleanBoot: () -> Void
     var onFactCheck: (FactCheckRequest) -> Void
     var onQualityStatus: (Bool, Int, Bool) -> Void
+    var onRightEdgeSwipeChange: (CGFloat, Bool) -> Void
+
+    weak var rightEdgeBackGesture: UIScreenEdgePanGestureRecognizer?
+    private var rightEdgeDidTriggerHaptic = false
+    private let rightEdgeFeedback = UIImpactFeedbackGenerator(style: .light)
 
     /// After a welcome-state reload, ignore mtBoot from the document we left.
     private var rejectBootUntilFreshNonce = false
@@ -1086,7 +1146,8 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
         onWelcomeRetry: @escaping () -> Bool,
         onCleanBoot: @escaping () -> Void,
         onFactCheck: @escaping (FactCheckRequest) -> Void,
-        onQualityStatus: @escaping (Bool, Int, Bool) -> Void
+        onQualityStatus: @escaping (Bool, Int, Bool) -> Void,
+        onRightEdgeSwipeChange: @escaping (CGFloat, Bool) -> Void
     ) {
         _pageURL = pageURL
         _progress = progress
@@ -1100,6 +1161,7 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
         self.onCleanBoot = onCleanBoot
         self.onFactCheck = onFactCheck
         self.onQualityStatus = onQualityStatus
+        self.onRightEdgeSwipeChange = onRightEdgeSwipeChange
     }
 
     func userContentController(
@@ -1325,6 +1387,15 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
         // contentOffset often stays at 0 and would falsely re-show the header.
     }
 
+    private func canGoBackSafely(_ webView: WKWebView) -> Bool {
+        guard webView.canGoBack else { return false }
+        guard !isFeedHome(webView.url) else { return false }
+        if let backURL = webView.backForwardList.backItem?.url, isAuthFlow(backURL) {
+            return false
+        }
+        return true
+    }
+
     private func syncNavigationState(_ webView: WKWebView) {
         // Ignore popup navigations for the main chrome bindings.
         if webView === authPopupWebView { return }
@@ -1332,6 +1403,77 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
         // On the Following feed, disable edge-swipe back so login history
         // sitting in WKBackForwardList cannot steal the gesture.
         webView.allowsBackForwardNavigationGestures = !isFeedHome(webView.url)
+        rightEdgeBackGesture?.isEnabled = canGoBackSafely(webView)
+    }
+
+    @objc func handleRightEdgeBack(_ gesture: UIScreenEdgePanGestureRecognizer) {
+        guard let webView = gesture.view as? WKWebView else { return }
+        let translationX = gesture.translation(in: webView).x
+        let dragDistance = max(0, -translationX)
+        let velocityX = gesture.velocity(in: webView).x
+        let threshold = XWebFeedView.rightEdgeSwipeThreshold
+        let isReady = dragDistance >= threshold || velocityX <= -500
+
+        switch gesture.state {
+        case .began:
+            rightEdgeDidTriggerHaptic = false
+            rightEdgeFeedback.prepare()
+            onRightEdgeSwipeChange(dragDistance, isReady)
+        case .changed:
+            if isReady && !rightEdgeDidTriggerHaptic {
+                rightEdgeDidTriggerHaptic = true
+                rightEdgeFeedback.impactOccurred()
+            } else if !isReady && rightEdgeDidTriggerHaptic && dragDistance < threshold * 0.8 {
+                rightEdgeDidTriggerHaptic = false
+            }
+            onRightEdgeSwipeChange(dragDistance, isReady)
+        case .ended:
+            let shouldGoBack = isReady && canGoBackSafely(webView)
+            onRightEdgeSwipeChange(0, false)
+            rightEdgeDidTriggerHaptic = false
+            if shouldGoBack {
+                onInteract()
+                webView.goBack()
+            }
+        case .cancelled, .failed:
+            onRightEdgeSwipeChange(0, false)
+            rightEdgeDidTriggerHaptic = false
+        default:
+            break
+        }
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === rightEdgeBackGesture,
+              let webView = gestureRecognizer.view as? WKWebView else {
+            return true
+        }
+        return canGoBackSafely(webView)
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        false
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard gestureRecognizer === rightEdgeBackGesture,
+              let webView = gestureRecognizer.view as? WKWebView else {
+            return false
+        }
+        if otherGestureRecognizer === webView.scrollView.panGestureRecognizer {
+            return true
+        }
+        if let edge = otherGestureRecognizer as? UIScreenEdgePanGestureRecognizer,
+           edge.edges.contains(.right) {
+            return true
+        }
+        return false
     }
 
     /// Log feed layout once after load so Mac blank screens are diagnosable in Console.
