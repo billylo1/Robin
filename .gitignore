@@ -49,3 +49,6 @@ hosting/public/x-filter/*.json
 
 # ASC reviewer contact / demo account — do not commit
 fastlane/metadata/review_information/
+
+# Watchdog report output
+scripts/.watchdog-report.json

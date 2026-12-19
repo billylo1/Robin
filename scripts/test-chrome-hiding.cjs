@@ -1,0 +1,516 @@
+#!/usr/bin/env node
+/**
+ * Regression tests for X header chrome and Compose FAB hiding across both
+ * legacy X mobile DOM (TopNavBar / role="banner" / FloatingActionButton_compose)
+ * and X's newer Tailwind mobile shell (main header.x-page-header-surface /
+ * sticky button[aria-label="Post"]).
+ */
+
+"use strict";
+
+const assert = require("assert");
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+const REPO_ROOT = path.resolve(__dirname, "..");
+const CSS_PATH = path.join(REPO_ROOT, "ios/Robin/Resources/x-filter/filter-core.css");
+const JS_PATH = path.join(REPO_ROOT, "ios/Robin/Resources/x-filter/filter-core.js");
+const ANDROID_CSS_PATH = path.join(REPO_ROOT, "android/app/src/main/assets/x-filter/filter-core.css");
+const ANDROID_JS_PATH = path.join(REPO_ROOT, "android/app/src/main/assets/x-filter/filter-core.js");
+
+function createMockElement(tagName, attrs = {}, opts = {}) {
+  const attributes = { ...attrs };
+  const classSet = new Set(
+    String(attrs.class || "")
+      .split(/\s+/)
+      .filter(Boolean)
+  );
+  const children = [];
+  let parentElement = null;
+  let rect = opts.rect || { top: 0, bottom: 50, left: 0, right: 390, width: 390, height: 50 };
+  const computed = { position: "static", pointerEvents: "auto", display: "block", ...(opts.computed || {}) };
+  const styleProps = {};
+
+  const el = {
+    tagName: tagName.toUpperCase(),
+    nodeType: 1,
+    get children() {
+      return children;
+    },
+    get childNodes() {
+      return children;
+    },
+    get parentElement() {
+      return parentElement;
+    },
+    set parentElement(p) {
+      parentElement = p;
+    },
+    get offsetHeight() {
+      return styleProps.display === "none" ? 0 : rect.height;
+    },
+    textContent: opts.textContent || "",
+    get innerText() {
+      return opts.textContent || "";
+    },
+    style: {
+      setProperty(prop, val) {
+        styleProps[prop] = String(val);
+      },
+      removeProperty(prop) {
+        delete styleProps[prop];
+      },
+      getPropertyValue(prop) {
+        return styleProps[prop] || "";
+      },
+      get display() {
+        return styleProps.display || "";
+      },
+      set display(v) {
+        styleProps.display = String(v);
+      },
+    },
+    classList: {
+      add(...cs) {
+        cs.forEach((c) => classSet.add(c));
+      },
+      remove(...cs) {
+        cs.forEach((c) => classSet.delete(c));
+      },
+      contains(c) {
+        return classSet.has(c);
+      },
+      toggle(c, force) {
+        if (force === undefined) {
+          if (classSet.has(c)) {
+            classSet.delete(c);
+            return false;
+          }
+          classSet.add(c);
+          return true;
+        }
+        if (force) classSet.add(c);
+        else classSet.delete(c);
+        return !!force;
+      },
+    },
+    getAttribute(name) {
+      if (name === "class") return Array.from(classSet).join(" ");
+      return Object.prototype.hasOwnProperty.call(attributes, name) ? attributes[name] : null;
+    },
+    setAttribute(name, val) {
+      attributes[name] = String(val);
+      if (name === "class") {
+        classSet.clear();
+        String(val)
+          .split(/\s+/)
+          .filter(Boolean)
+          .forEach((c) => classSet.add(c));
+      }
+    },
+    removeAttribute(name) {
+      delete attributes[name];
+    },
+    hasAttribute(name) {
+      return Object.prototype.hasOwnProperty.call(attributes, name);
+    },
+    appendChild(child) {
+      if (child.parentElement) {
+        const idx = child.parentElement.children.indexOf(child);
+        if (idx >= 0) child.parentElement.children.splice(idx, 1);
+      }
+      child.parentElement = el;
+      children.push(child);
+      return child;
+    },
+    contains(other) {
+      let cur = other;
+      while (cur) {
+        if (cur === el) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    },
+    closest(selector) {
+      let cur = el;
+      while (cur) {
+        if (matchesSimpleSelector(cur, selector)) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    },
+    getBoundingClientRect() {
+      return rect;
+    },
+    setMockRect(r) {
+      rect = r;
+    },
+    get _computed() {
+      return computed;
+    },
+    querySelector(selector) {
+      return queryAll(el, selector)[0] || null;
+    },
+    querySelectorAll(selector) {
+      return queryAll(el, selector);
+    },
+  };
+  return el;
+}
+
+function matchesSingleToken(el, token) {
+  token = token.trim();
+  if (!token) return false;
+  let rest = token;
+
+  // Attribute selectors: [attr] or [attr="val"] or [attr*="val"]
+  const attrMatches = [];
+  rest = rest.replace(/\[([^\]]+)\]/g, (_, inner) => {
+    attrMatches.push(inner);
+    return "";
+  });
+
+  // Class selectors: .cls
+  const classes = [];
+  rest = rest.replace(/\.([a-zA-Z0-9_-]+)/g, (_, cls) => {
+    classes.push(cls);
+    return "";
+  });
+
+  // Tag name
+  const tag = rest.trim().toUpperCase();
+  if (tag && el.tagName !== tag) return false;
+
+  for (const cls of classes) {
+    if (!el.classList.contains(cls)) return false;
+  }
+
+  for (const raw of attrMatches) {
+    const m = raw.match(/^([a-zA-Z0-9_-]+)(?:(\*?=)"([^"]*)")?$/);
+    if (!m) return false;
+    const [, name, op, val] = m;
+    const actual = el.getAttribute(name);
+    if (!op) {
+      if (actual === null) return false;
+    } else if (op === "=") {
+      if (actual !== val) return false;
+    } else if (op === "*=") {
+      if (actual === null || !actual.includes(val)) return false;
+    }
+  }
+  return true;
+}
+
+function matchesSimpleSelector(el, selectorList) {
+  const parts = selectorList.split(",").map((s) => s.trim()).filter(Boolean);
+  for (const part of parts) {
+    const chain = part.split(/\s+/).filter(Boolean);
+    if (chain.length === 1) {
+      if (matchesSingleToken(el, chain[0])) return true;
+    } else if (chain.length === 2) {
+      if (!matchesSingleToken(el, chain[1])) continue;
+      let anc = el.parentElement;
+      while (anc) {
+        if (matchesSingleToken(anc, chain[0])) return true;
+        anc = anc.parentElement;
+      }
+    }
+  }
+  return false;
+}
+
+function queryAll(root, selectorList) {
+  const results = [];
+  const seen = new Set();
+  function walk(node) {
+    for (const child of node.children) {
+      if (!seen.has(child) && matchesSimpleSelector(child, selectorList)) {
+        seen.add(child);
+        results.push(child);
+      }
+      walk(child);
+    }
+  }
+  walk(root);
+  return results;
+}
+
+function createSandbox(settingsOverrides = {}) {
+  const docEl = createMockElement("html");
+  const headEl = createMockElement("head");
+  const bodyEl = createMockElement("body");
+  docEl.appendChild(headEl);
+  docEl.appendChild(bodyEl);
+
+  const timers = [];
+  const doc = {
+    documentElement: docEl,
+    head: headEl,
+    body: bodyEl,
+    hidden: false,
+    readyState: "complete",
+    createElement: (tag) => createMockElement(tag),
+    getElementById: () => null,
+    querySelector: (sel) => queryAll(docEl, sel)[0] || null,
+    querySelectorAll: (sel) => queryAll(docEl, sel),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+
+  let now = 1_700_000_000_000;
+  const FakeDate = class extends Date {
+    constructor(...args) {
+      super(...(args.length ? args : [now]));
+    }
+    static now() {
+      return now;
+    }
+  };
+
+  const sandbox = {
+    console: { log: () => {}, warn: () => {}, error: () => {} },
+    Date: FakeDate,
+    location: {
+      hostname: "x.com",
+      pathname: "/home",
+      href: "https://x.com/home",
+      search: "",
+    },
+    history: {
+      pushState() {},
+      replaceState() {},
+    },
+    navigator: { onLine: true, userAgent: "iPhone" },
+    innerWidth: 390,
+    innerHeight: 844,
+    scrollY: 0,
+    document: doc,
+    Node: { ELEMENT_NODE: 1 },
+    Element: function () {},
+    WeakSet,
+    WeakMap,
+    Map,
+    Set,
+    RegExp,
+    JSON,
+    Math,
+    URL,
+    Promise,
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+    performance: { now: () => now - 1_700_000_000_000, mark() {}, measure() {} },
+    getComputedStyle: (el) => el._computed || { position: "static", pointerEvents: "auto" },
+    requestAnimationFrame: (cb) => {
+      cb();
+      return 1;
+    },
+    setTimeout: (fn, ms) => {
+      const id = timers.length + 1;
+      timers.push({ id, fn, at: now + (ms || 0), cancelled: false });
+      return id;
+    },
+    clearTimeout: (id) => {
+      const t = timers.find((x) => x.id === id);
+      if (t) t.cancelled = true;
+    },
+    setInterval: () => 1,
+    clearInterval: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    matchMedia: () => ({ matches: false, addListener() {}, removeListener() {} }),
+    __ROBIN_SETTINGS__: {
+      forceFollowing: true,
+      hideForYouTab: true,
+      hidePromoted: true,
+      preferLatest: true,
+      hideWhoToFollow: true,
+      hideLiveContent: true,
+      hideOpenAppNags: true,
+      hidePageHeader: false,
+      hideKeywords: [],
+      allowedLanguages: [],
+      forYouQualityFilter: "off",
+      ...settingsOverrides,
+    },
+    webkit: { messageHandlers: { mtBoot: { postMessage() {} } } },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+
+  const jsCode = fs.readFileSync(JS_PATH, "utf8");
+  vm.runInNewContext(jsCode, sandbox);
+
+  return {
+    sandbox,
+    docEl,
+    bodyEl,
+    advanceBy(ms) {
+      const target = now + ms;
+      while (true) {
+        const next = timers
+          .filter((t) => !t.cancelled && t.at <= target)
+          .sort((a, b) => a.at - b.at)[0];
+        if (!next) break;
+        next.cancelled = true;
+        now = next.at;
+        next.fn();
+      }
+      now = target;
+    },
+  };
+}
+
+function runTests() {
+  const iosCss = fs.readFileSync(CSS_PATH, "utf8");
+  const iosJs = fs.readFileSync(JS_PATH, "utf8");
+  const androidCss = fs.readFileSync(ANDROID_CSS_PATH, "utf8");
+  const androidJs = fs.readFileSync(ANDROID_JS_PATH, "utf8");
+
+  // 1. iOS and Android x-filter assets must stay identical
+  assert.strictEqual(iosCss, androidCss, "iOS and Android filter-core.css must match");
+  assert.strictEqual(iosJs, androidJs, "iOS and Android filter-core.js must match");
+
+  // 2. CSS rules cover both legacy TopNavBar/banner and new Tailwind mobile header + FAB
+  assert.ok(
+    iosCss.includes("main header.x-page-header-surface"),
+    "filter-core.css must target X's new main header.x-page-header-surface"
+  );
+  assert.ok(
+    iosCss.includes('button[aria-label="Post"].pointer-events-auto.size-12'),
+    "filter-core.css must hide X's new mobile Compose FAB button"
+  );
+  assert.ok(
+    iosCss.includes('div.pointer-events-none.sticky:has(> button[aria-label="Post"])'),
+    "filter-core.css must hide X's sticky Compose FAB wrapper"
+  );
+
+  // 3. New X mobile header: X logo / Subscribe row hidden after boot while tablist stays visible
+  {
+    const sb = createSandbox({ hidePageHeader: false });
+    const main = createMockElement("main");
+    const header = createMockElement("header", { class: "x-page-header-surface sticky top-0" });
+    const srH1 = createMockElement("h1", {}, { rect: { top: 0, bottom: 1, left: 0, right: 1, width: 1, height: 1 } });
+    const logoRow = createMockElement("div", {}, { rect: { top: 0, bottom: 53, left: 0, right: 390, width: 390, height: 53 } });
+    const subscribeLink = createMockElement("a", { href: "/i/premium_sign_up" }, { textContent: "Subscribe" });
+    logoRow.appendChild(subscribeLink);
+
+    const tabsWrap = createMockElement("div", {}, { rect: { top: 53, bottom: 109, left: 0, right: 390, width: 390, height: 56 } });
+    const tablist = createMockElement("div", { role: "tablist" });
+    tabsWrap.appendChild(tablist);
+
+    header.appendChild(srH1);
+    header.appendChild(logoRow);
+    header.appendChild(tabsWrap);
+    main.appendChild(header);
+    sb.bodyEl.appendChild(main);
+
+    // Trigger boot timeout where X never sent HomeTimeline / ranked signal
+    sb.advanceBy(6000);
+
+    assert.strictEqual(
+      sb.docEl.getAttribute("data-mt-boot-ready"),
+      "1",
+      "Boot should be marked ready after timeout"
+    );
+    assert.strictEqual(
+      sb.docEl.getAttribute("data-mt-defer-feed-chrome"),
+      null,
+      "data-mt-defer-feed-chrome must clear after revealBoot() even when homeRanked stays null"
+    );
+    assert.strictEqual(
+      logoRow.getAttribute("data-mt-robin-hide"),
+      "1",
+      "X logo / Subscribe row in new header must be hidden"
+    );
+    assert.strictEqual(
+      logoRow.style.display,
+      "none",
+      "X logo / Subscribe row must have display: none"
+    );
+    assert.strictEqual(
+      srH1.getAttribute("data-mt-robin-hide"),
+      "1",
+      "Non-tablist sibling h1 in new header must be hidden"
+    );
+    assert.strictEqual(
+      header.getAttribute("data-mt-robin-hide"),
+      null,
+      "Header root containing tablist must remain visible"
+    );
+    assert.strictEqual(
+      tabsWrap.getAttribute("data-mt-robin-hide"),
+      null,
+      "Tablist wrapper must remain visible when hidePageHeader=false"
+    );
+  }
+
+  // 4. Legacy TopNavBar still peels off avatar/logo/Subscribe while keeping tablist
+  {
+    const sb = createSandbox({ hidePageHeader: false });
+    const bar = createMockElement("div", { "data-testid": "TopNavBar" });
+    const logoRow = createMockElement("div", {}, { rect: { top: 0, bottom: 53, left: 0, right: 390, width: 390, height: 53 } });
+    const tabsWrap = createMockElement("div", {}, { rect: { top: 53, bottom: 100, left: 0, right: 390, width: 390, height: 47 } });
+    const tablist = createMockElement("div", { "data-testid": "ScrollSnap-List", role: "tablist" });
+    tabsWrap.appendChild(tablist);
+    bar.appendChild(logoRow);
+    bar.appendChild(tabsWrap);
+    sb.bodyEl.appendChild(bar);
+
+    sb.advanceBy(6000);
+
+    assert.strictEqual(logoRow.getAttribute("data-mt-robin-hide"), "1", "Legacy TopNavBar logo row must be hidden");
+    assert.strictEqual(tabsWrap.getAttribute("data-mt-robin-hide"), null, "Legacy TopNavBar tab row must remain visible");
+  }
+
+  // 5. New X Compose FAB is hidden while inline composer "Post" submit button is preserved
+  {
+    const sb = createSandbox({ hidePageHeader: false });
+    const stickyWrap = createMockElement(
+      "div",
+      { class: "pointer-events-none sticky" },
+      { computed: { position: "sticky", pointerEvents: "none" } }
+    );
+    const fabBtn = createMockElement(
+      "button",
+      { "aria-label": "Post", class: "pointer-events-auto size-12" },
+      { rect: { top: 712, bottom: 760, left: 326, right: 374, width: 48, height: 48 } }
+    );
+    stickyWrap.appendChild(fabBtn);
+
+    const inlineForm = createMockElement("div", {}, { computed: { position: "static", pointerEvents: "auto" } });
+    const inlineSubmit = createMockElement(
+      "button",
+      { "aria-label": "Post" },
+      { rect: { top: 120, bottom: 156, left: 290, right: 360, width: 70, height: 36 } }
+    );
+    inlineForm.appendChild(inlineSubmit);
+
+    sb.bodyEl.appendChild(stickyWrap);
+    sb.bodyEl.appendChild(inlineForm);
+
+    sb.advanceBy(6000);
+
+    assert.strictEqual(
+      stickyWrap.getAttribute("data-mt-robin-hide"),
+      "1",
+      "New X mobile Compose FAB sticky wrapper must be hidden"
+    );
+    assert.strictEqual(
+      inlineForm.getAttribute("data-mt-robin-hide"),
+      null,
+      "Inline composer wrapper must NOT be hidden"
+    );
+    assert.strictEqual(
+      inlineSubmit.getAttribute("data-mt-robin-hide"),
+      null,
+      "Inline composer Post button must NOT be hidden"
+    );
+  }
+
+  console.log("ALL CHROME HIDING TESTS PASSED!");
+}
+
+runTests();

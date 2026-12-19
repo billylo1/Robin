@@ -60,6 +60,8 @@ const FILTER_TESTS = [
   "test-language-filter.cjs",
   "test-welcome-interstitial.cjs",
   "test-for-you-filter.cjs",
+  "test-chrome-hiding.cjs",
+  "test-dom-health.cjs",
 ];
 
 function canonicalSigningPayload(version, minAppVersion, sha256) {
