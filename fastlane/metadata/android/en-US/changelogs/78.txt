@@ -1,0 +1,1 @@
+Improved long-press fact-checking so single taps no longer trigger it accidentally, and added faster background updates for feed filtering improvements between app releases.

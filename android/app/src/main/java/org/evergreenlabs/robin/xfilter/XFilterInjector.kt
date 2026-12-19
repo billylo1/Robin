@@ -9,6 +9,7 @@ import androidx.webkit.WebViewFeature
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
+import org.evergreenlabs.robin.AppGraph
 import org.evergreenlabs.robin.R
 
 /**
@@ -24,8 +25,16 @@ object XFilterInjector {
         settings: FilterSettings = FilterSettings.Default,
         fontScale: Float = 1f,
     ): String {
-        val css = readAsset(context, CSS_ASSET)
-        val js = readAsset(context, JS_ASSET)
+        val css: String
+        val js: String
+        if (AppGraph.isInitialized) {
+            val assets = AppGraph.xFilterBundle.activeAssets()
+            css = assets.css
+            js = assets.js
+        } else {
+            css = readAsset(context, CSS_ASSET)
+            js = readAsset(context, JS_ASSET)
+        }
         val cssJson = jsonStringLiteral(css)
         val settingsJson = settings.toJsonObjectLiteral(fontScale)
         return """

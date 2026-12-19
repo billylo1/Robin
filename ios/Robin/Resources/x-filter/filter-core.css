@@ -273,6 +273,26 @@ article[data-testid="tweet"].robin-factcheck-pulse {
   }
 }
 
+/* Prevent native ~500ms text-selection, link callout, and drag gestures on
+   tweets from aborting the 750ms long-press fact-check hold. */
+article[data-testid="tweet"],
+article[data-testid="tweet"] * {
+  -webkit-touch-callout: none !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+article[data-testid="tweet"] a,
+article[data-testid="tweet"] img {
+  -webkit-user-drag: none !important;
+}
+article[data-testid="tweet"] input,
+article[data-testid="tweet"] textarea,
+article[data-testid="tweet"] [contenteditable="true"],
+article[data-testid="tweet"] [contenteditable="true"] * {
+  -webkit-user-select: text !important;
+  user-select: text !important;
+}
+
 /* Virtualizer-safe 1px collapse for hidden timeline cells: keep both
    cellInnerDiv and its direct child wrapper in layout at 1px so X's
    VirtualScroller ResizeObserver receives a valid (>0px) height regardless

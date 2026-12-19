@@ -1,1 +1,1 @@
-Automatically detects and recovers when X shows the "Welcome to X!" / "Let's go!" screen instead of your home feed, refreshes the Robin app icon and light-mode header, and upgrades Smart AI filtering.
+Improved long-press fact-checking so single taps no longer trigger it accidentally, and added faster background updates for feed filtering improvements between app releases.

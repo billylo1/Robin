@@ -7,6 +7,7 @@ import org.evergreenlabs.robin.services.FactCheckModelStore
 import org.evergreenlabs.robin.services.FeedRefreshIntervalStore
 import org.evergreenlabs.robin.services.FontScaleStore
 import org.evergreenlabs.robin.xfilter.FilterSettingsStore
+import org.evergreenlabs.robin.xfilter.XFilterBundleStore
 
 /** Manual DI for WebView-shell singletons. */
 object AppGraph {
@@ -22,6 +23,8 @@ object AppGraph {
         private set
     lateinit var factCheckModel: FactCheckModelStore
         private set
+    lateinit var xFilterBundle: XFilterBundleStore
+        private set
 
     val isInitialized: Boolean get() = ::chrome.isInitialized
 
@@ -34,5 +37,6 @@ object AppGraph {
         filterSettings = FilterSettingsStore(app)
         benchmark = BenchmarkStore(app)
         factCheckModel = FactCheckModelStore(app)
+        xFilterBundle = XFilterBundleStore(app)
     }
 }

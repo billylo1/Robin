@@ -719,7 +719,10 @@ struct XWebFeedView: View {
         bootCoverTimeoutTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: Self.bootCoverTimeoutNs)
             guard !Task.isCancelled else { return }
-            if showBootCover { showBootCover = false }
+            if showBootCover {
+                showBootCover = false
+                XFilterBundleStore.shared.recordBootFailure()
+            }
         }
     }
 
@@ -1269,6 +1272,7 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
         showBootCover = false
         suppressNextHomeBootCover = false
         if cleanBoot {
+            XFilterBundleStore.shared.recordBootSuccess()
             onCleanBoot()
         }
     }

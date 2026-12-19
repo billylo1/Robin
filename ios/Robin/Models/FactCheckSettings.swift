@@ -259,6 +259,7 @@ final class FactCheckModelStore {
         remoteConfig.configSettings = settings
         remoteConfig.setDefaults([
             FactCheckModelCatalog.remoteConfigKey: FactCheckModelCatalog.defaultJSON as NSObject,
+            XFilterBundleStore.remoteConfigKey: "" as NSObject,
         ])
 
         applyRemoteConfig(remoteConfig)
@@ -280,7 +281,10 @@ final class FactCheckModelStore {
                 self?.log.debug("Remote Config realtime listener error: \(error.localizedDescription)")
                 return
             }
-            guard let update, update.updatedKeys.contains(FactCheckModelCatalog.remoteConfigKey) else {
+            guard let update,
+                  update.updatedKeys.contains(FactCheckModelCatalog.remoteConfigKey)
+                  || update.updatedKeys.contains(XFilterBundleStore.remoteConfigKey)
+            else {
                 return
             }
             remoteConfig.activate { _, activateError in
@@ -303,5 +307,7 @@ final class FactCheckModelStore {
         if resolved.id != selectedModelId {
             selectedModelId = resolved.id
         }
+        let bundleManifestJSON = remoteConfig.configValue(forKey: XFilterBundleStore.remoteConfigKey).stringValue
+        XFilterBundleStore.shared.handleRemoteConfigManifest(bundleManifestJSON)
     }
 }

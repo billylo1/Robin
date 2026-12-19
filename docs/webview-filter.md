@@ -74,7 +74,7 @@ When browsing the Following timeline, filter-core tracks the most recent (topmos
 ### Long-press to fact-check
 
 Long-pressing on any tweet article (`article[data-testid="tweet"]`) triggers an AI-powered credibility analysis:
-- **Gesture timing**: ~400ms hold timer initiated on `pointerdown` (or native `contextmenu` hold event on Android). Automatically cancelled if the finger moves >18px (`pointermove`), if the user scrolls/wheels, or on `pointerup` / `pointercancel`. Ignored if tapping input, textarea, or video elements.
+- **Gesture timing**: 750ms hold timer initiated on primary `pointerdown` (with early native `contextmenu` events suppressed without prematurely triggering fact-check before 750ms). Automatically cancelled if the finger moves >12px (`pointermove`/`touchmove`), on `pointerup` / `pointercancel` / `touchend` / `touchcancel` / `click`, on multi-touch, scroll/wheel, `keydown`, `blur`, `visibilitychange` (hidden), or SPA navigation (`history.pushState`/`replaceState`/`popstate`). Ignored on interactive controls and media (`button`, `input`, `textarea`, `select`, `[contenteditable="true"]`, `video`, `audio`, `[data-testid="videoComponent"]`). Native text-selection, touch callout, and link/image dragging are suppressed on tweet articles so ~500ms OS gestures do not abort the 750ms hold (editable inputs keep text selection).
 - **Visual feedback**: Injected CSS class `.robin-factcheck-pulse` performs a subtle breathing scale and opacity pulse on the target article for 600ms. Native context menu is suppressed for 800ms.
 - **Tweet data extraction**: Extracts text (including nested quoted tweets via `data-testid="quoteTweet"`), author user name/handle, canonical tweet URL (`https://x.com/i/status/<statusId>`), and out-links (`t.co` and card URLs).
 - **Native bridge**: Sends the structured JSON payload to the native platform via `window.webkit.messageHandlers.robinFactCheck.postMessage(payload)` on iOS and `window.RobinFactCheck.factCheck(jsonString)` on Android.
@@ -108,6 +108,17 @@ Google and Apple sign-in use `window.open`. Hosts present a **real in-app child 
 ## External links
 
 Main-frame http(s) navigations stay in the WebView only for allowlisted hosts (x.com / twitter.com + Google/Apple OAuth CDNs). **`t.co` is not allowlisted** — X opens tweet links via `window.open(https://t.co/…)`, and hosts present an **in-app system browser sheet** (`SFSafariViewController` / Chrome Custom Tabs) instead of spawning the OAuth child WebView. Done / back returns to the feed. Other destinations (articles, link previews) behave the same. Custom schemes (`twitter://`, `x://`, `intent://` nags) stay blocked or rewritten in-app as before.
+
+## Over-the-air (OTA) signed bundle updates
+
+`filter-core.js` and `filter-core.css` can be deployed without an App Store or Play Store build:
+
+- **Hosting**: Immutable versioned bundles live at `https://robin-evergreen.web.app/x-filter/<version>.json` (`{ "version", "js", "css" }`, `Cache-Control: public, max-age=31536000, immutable`).
+- **Manifest**: Firebase Remote Config parameter `x_filter_bundle` holds `{ "version", "minAppVersion", "url", "sha256", "sig", "killSwitch" }`.
+- **Signing**: Manifests are signed offline using a P-256 ECDSA (`SHA256withECDSA`, ASN.1 DER, base64) key stored at `~/.sidekick-secrets/robin-xfilter-signing.pem`. Clients pin the public SPKI key (`scripts/xfilter-public-key.txt`) in both `XFilterBundleStore.swift` (CryptoKit) and `XFilterBundleStore.kt` (JCA) and enforce a strict `https://robin-evergreen.web.app/x-filter/*.json` allowlist, 2 MB cap, and 15s timeout.
+- **Activation**: Background updates stage atomically to disk and take effect **on next app launch only** (zero mid-session churn). The bundled copy (versioned via `bundle-meta.json`) is always the immediate cold-start fallback and supersedes older OTA caches after an app upgrade.
+- **Auto-rollback & kill switch**: If an OTA bundle hits the 5.5s boot-gate timeout twice consecutively without reporting clean boot (`mtBoot` / `RobinBoot.ready`), the client quarantines that version, clears the cached bundle, logs a Sentry warning, and reverts to the bundled copy on the next launch. For immediate remote rollback, run `node scripts/deploy-xfilter.cjs --kill-switch`.
+- **Deploy**: Run `node scripts/deploy-xfilter.cjs` (supports `--dry-run`, `--version`, `--min-app-version`, `--sync-bundled`, `--kill-switch`). The script verifies iOS/Android parity, runs all JS filter unit tests, verifies the signing key matches both pinned native keys, signs the bundle, deploys Firebase Hosting, and publishes Remote Config.
 
 ## Performance Benchmarking
 

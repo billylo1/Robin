@@ -11,8 +11,9 @@ enum XFilterInjector {
         settings: FilterSettings = .default,
         fontScale: Double = 1
     ) -> String {
-        let css = loadResource(named: cssResource, extension: "css")
-        let js = loadResource(named: jsResource, extension: "js")
+        let assets = XFilterBundleStore.shared.activeAssets
+        let css = assets.css
+        let js = assets.js
         let cssJSON = jsonStringLiteral(css)
         let settingsJSON = settings.toJSONObjectLiteral(fontScale: fontScale)
         return """

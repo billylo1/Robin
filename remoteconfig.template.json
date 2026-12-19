@@ -13,6 +13,13 @@
       },
       "description": "Gemini Decisions API model ID used by classifyForYouFeed (must match gemini-decision-*).",
       "valueType": "STRING"
+    },
+    "x_filter_bundle": {
+      "defaultValue": {
+        "value": "{\"version\":\"2026.12.19.1\",\"minAppVersion\":\"0.2.49\",\"url\":\"https://robin-evergreen.web.app/x-filter/2026.12.19.1.json\",\"sha256\":\"d7bf45e0b71fb4ced611d4ec9cb756393ab706efb719e9b42274a21b971693a0\",\"sig\":\"MEUCIQDe1uxnc9HPRQtehY+p9w1MVAXNaz4qBumvBScd9lurFQIgH5JMQjP1WfH2pkBu+1M/rV1Ye++CodOAKz6A7zzfOy0=\",\"killSwitch\":false}"
+      },
+      "description": "Signed OTA x-filter bundle manifest JSON (version, minAppVersion, url, sha256, sig, killSwitch) served from https://robin-evergreen.web.app/x-filter/.",
+      "valueType": "STRING"
     }
   }
 }

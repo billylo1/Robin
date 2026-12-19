@@ -44,6 +44,7 @@ fastlane/Preview.html
 fastlane/screenshots/**/*.png
 fastlane/test_output/
 scripts/feed-credibility/out/
+hosting/public/x-filter/*.json
 
 
 # ASC reviewer contact / demo account — do not commit

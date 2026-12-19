@@ -1,3 +1,4 @@
+Improved long-press fact-checking so single taps no longer trigger it accidentally, and added faster background updates for feed filtering improvements between app releases.
 Automatically detects and recovers when X shows the "Welcome to X!" / "Let's go!" screen instead of your home feed, refreshes the Robin app icon and light-mode header, and upgrades Smart AI filtering.
 Fixed inconsistent feed text size across app restarts and resumes so your chosen text size stays steady, and added a Settings option to choose your Fact Check AI model.
 Fixed feed videos getting stuck on the preview image when tapped, and improved feed filtering and layout stability when scrolling or navigating back.

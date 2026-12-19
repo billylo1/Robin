@@ -5954,11 +5954,18 @@
   }
 
   // --- Long-press to Fact-Check ---
+  var FACT_CHECK_LONG_PRESS_MS = 750;
+  var FACT_CHECK_MOVE_TOLERANCE_PX = 12;
   var factCheckTimer = null;
   var factCheckTargetArticle = null;
+  var factCheckPointerId = null;
   var factCheckStartX = 0;
   var factCheckStartY = 0;
+  var factCheckStartTime = 0;
   var suppressNextContextMenu = false;
+  var suppressNextContextMenuTimer = null;
+  var suppressNextClick = false;
+  var suppressNextClickTimer = null;
 
   function cancelFactCheck() {
     if (factCheckTimer) {
@@ -5966,6 +5973,24 @@
       factCheckTimer = null;
     }
     factCheckTargetArticle = null;
+    factCheckPointerId = null;
+    factCheckStartTime = 0;
+  }
+
+  function clearSuppressNextContextMenu() {
+    suppressNextContextMenu = false;
+    if (suppressNextContextMenuTimer) {
+      clearTimeout(suppressNextContextMenuTimer);
+      suppressNextContextMenuTimer = null;
+    }
+  }
+
+  function clearSuppressNextClick() {
+    suppressNextClick = false;
+    if (suppressNextClickTimer) {
+      clearTimeout(suppressNextClickTimer);
+      suppressNextClickTimer = null;
+    }
   }
 
   function extractTweetData(article) {
@@ -6029,10 +6054,13 @@
       article.classList.remove("robin-factcheck-pulse");
     }, 600);
 
+    clearSuppressNextContextMenu();
     suppressNextContextMenu = true;
-    setTimeout(function () {
-      suppressNextContextMenu = false;
-    }, 800);
+    suppressNextContextMenuTimer = setTimeout(clearSuppressNextContextMenu, 800);
+
+    clearSuppressNextClick();
+    suppressNextClick = true;
+    suppressNextClickTimer = setTimeout(clearSuppressNextClick, 600);
 
     try {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.robinFactCheck) {
@@ -6050,22 +6078,51 @@
       tapX = e.clientX;
       tapY = e.clientY;
 
-      var art = e.target && e.target.closest ? e.target.closest('article[data-testid="tweet"]') : null;
-      if (art && (e.button === undefined || e.button === 0)) {
-        var tag = (e.target.tagName || "").toLowerCase();
-        var inVideo =
+      clearSuppressNextClick();
+      cancelFactCheck();
+
+      var hasModifier = !!(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey);
+      var isPrimary = e.isPrimary !== false;
+      var isPrimaryButton = e.button === undefined || e.button === 0;
+      var targetEl = asElement(e.target);
+      var art = targetEl && targetEl.closest ? targetEl.closest('article[data-testid="tweet"]') : null;
+      if (art && isPrimary && isPrimaryButton && !hasModifier) {
+        var tag = (targetEl.tagName || "").toLowerCase();
+        var isExcludedTag =
+          tag === "input" ||
+          tag === "textarea" ||
+          tag === "select" ||
+          tag === "button" ||
           tag === "video" ||
-          !!(e.target.closest && e.target.closest('[data-testid="videoComponent"]'));
-        // Don't start the long-press fact-check timer on video players —
-        // the play control / poster sit outside the <video> tag.
-        if (tag !== "input" && tag !== "textarea" && !inVideo) {
+          tag === "audio";
+        var inExcludedControl = !!(
+          targetEl.closest &&
+          targetEl.closest(
+            'button, input, textarea, select, [contenteditable="true"], video, audio, [data-testid="videoComponent"]'
+          )
+        );
+        // Don't start the long-press fact-check timer on interactive controls
+        // or video players — the play control / poster sit outside <video>.
+        if (!isExcludedTag && !inExcludedControl) {
           factCheckTargetArticle = art;
+          factCheckPointerId = e.pointerId !== undefined ? e.pointerId : null;
           factCheckStartX = e.clientX;
           factCheckStartY = e.clientY;
+          factCheckStartTime = Date.now();
           factCheckTimer = setTimeout(function () {
-            triggerFactCheck(art);
+            var targetArt = factCheckTargetArticle;
+            var elapsed = Date.now() - factCheckStartTime;
             cancelFactCheck();
-          }, 400);
+            if (
+              targetArt &&
+              targetArt === art &&
+              targetArt.isConnected !== false &&
+              !document.hidden &&
+              elapsed >= FACT_CHECK_LONG_PRESS_MS - 30
+            ) {
+              triggerFactCheck(targetArt);
+            }
+          }, FACT_CHECK_LONG_PRESS_MS);
         }
       }
 
@@ -6078,8 +6135,14 @@
   document.addEventListener(
     "pointermove",
     function (e) {
-      if (factCheckTimer) {
-        if (Math.abs(e.clientX - factCheckStartX) > 18 || Math.abs(e.clientY - factCheckStartY) > 18) {
+      if (
+        factCheckTimer &&
+        (factCheckPointerId === null || e.pointerId === undefined || e.pointerId === factCheckPointerId)
+      ) {
+        if (
+          Math.abs(e.clientX - factCheckStartX) > FACT_CHECK_MOVE_TOLERANCE_PX ||
+          Math.abs(e.clientY - factCheckStartY) > FACT_CHECK_MOVE_TOLERANCE_PX
+        ) {
           cancelFactCheck();
         }
       }
@@ -6092,21 +6155,56 @@
   );
   document.addEventListener("pointerup", cancelFactCheck, true);
   document.addEventListener("pointercancel", cancelFactCheck, true);
+  document.addEventListener("touchend", cancelFactCheck, true);
+  document.addEventListener("touchcancel", cancelFactCheck, true);
+  document.addEventListener(
+    "touchstart",
+    function (e) {
+      if (e.touches && e.touches.length > 1) cancelFactCheck();
+    },
+    { capture: true, passive: true }
+  );
+  document.addEventListener(
+    "touchmove",
+    function (e) {
+      if (!factCheckTimer || !e.touches || !e.touches.length) return;
+      if (e.touches.length > 1) {
+        cancelFactCheck();
+        return;
+      }
+      var t = e.touches[0];
+      if (
+        Math.abs(t.clientX - factCheckStartX) > FACT_CHECK_MOVE_TOLERANCE_PX ||
+        Math.abs(t.clientY - factCheckStartY) > FACT_CHECK_MOVE_TOLERANCE_PX
+      ) {
+        cancelFactCheck();
+      }
+    },
+    { capture: true, passive: true }
+  );
+  window.addEventListener("blur", cancelFactCheck);
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) cancelFactCheck();
+  });
   document.addEventListener(
     "contextmenu",
     function (e) {
       if (factCheckTimer && factCheckTargetArticle) {
-        var art = factCheckTargetArticle;
-        cancelFactCheck();
-        triggerFactCheck(art);
         e.preventDefault();
         e.stopPropagation();
+        if (Date.now() - factCheckStartTime >= FACT_CHECK_LONG_PRESS_MS - 30) {
+          var art = factCheckTargetArticle;
+          cancelFactCheck();
+          if (art.isConnected !== false && !document.hidden) {
+            triggerFactCheck(art);
+          }
+        }
         return false;
       }
       if (suppressNextContextMenu) {
         e.preventDefault();
         e.stopPropagation();
-        suppressNextContextMenu = false;
+        clearSuppressNextContextMenu();
         return false;
       }
     },
@@ -6124,6 +6222,7 @@
   document.addEventListener(
     "keydown",
     function (e) {
+      cancelFactCheck();
       if (pinUntil && Date.now() < pinUntil) cancelFeedPin();
       if ((e.key === "Enter" || e.key === " ") && isHomePath()) {
         rememberFeedTap(e.target);
@@ -6134,6 +6233,13 @@
   document.addEventListener(
     "click",
     function (e) {
+      if (suppressNextClick) {
+        clearSuppressNextClick();
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      cancelFactCheck();
       if (!isHomePath() || Date.now() < freezeUntil) return;
       var el = asElement(e.target);
       var anchor = captureAnchor(el);
@@ -6173,6 +6279,7 @@
   var lastHref = location.href;
   function noteLocation(href) {
     if (href === lastHref) return;
+    cancelFactCheck();
     var prev = lastHref;
     lastHref = href;
     if (isQualityFeedPath()) {

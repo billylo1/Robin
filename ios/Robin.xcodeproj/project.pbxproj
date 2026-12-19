@@ -28,6 +28,7 @@
 		80CFCEA9A7F63F6F6F77B302 /* AppChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2338E8D46A6EFC450540C436 /* AppChrome.swift */; };
 		A3EFB175BBB679FFF946C8A1 /* InfoSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91B70D49F5E425FA5282F0B7 /* InfoSheet.swift */; };
 		A4838BFD38DA06D7A5F4DE99 /* GenerativeAIService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 214F0C2C4EE9348738CDE6C6 /* GenerativeAIService.swift */; };
+		A4D61B034D24CC5707CF5A36 /* XFilterBundleStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6DEDD0C1F67A8E29ADDFA2E /* XFilterBundleStore.swift */; };
 		A5DC6712F9D5226E17298E33 /* FactCheckSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 189F88C52CB4E48C67CB4E6C /* FactCheckSettings.swift */; };
 		AE0C3E98457F86C010619DE1 /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = EED10196575A368D6E851876 /* FirebaseCore */; };
 		B9B8F2DE2CA299119539D226 /* Sentry-Dynamic in Frameworks */ = {isa = PBXBuildFile; productRef = E0201A0728C2087F15DA5118 /* Sentry-Dynamic */; };
@@ -62,11 +63,12 @@
 		CBBB4B9E884DC52C547982C2 /* Analytics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Analytics.swift; sourceTree = "<group>"; };
 		CCD4F2454BE18BBFB45E3C97 /* FilterSettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilterSettingsStore.swift; sourceTree = "<group>"; };
 		E54E8F1895D30C6A6ABFE3D8 /* FactCheckResultSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FactCheckResultSheet.swift; sourceTree = "<group>"; };
+		E6DEDD0C1F67A8E29ADDFA2E /* XFilterBundleStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XFilterBundleStore.swift; sourceTree = "<group>"; };
 		E75FB2F5E8DDB326576ED11A /* x-filter */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "x-filter"; path = "Robin/Resources/x-filter"; sourceTree = SOURCE_ROOT; };
 		E7DCF4F26AAD3D386F5BCCD7 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
 		F3E22E8D646E250837757F79 /* Robin.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Robin.entitlements; sourceTree = "<group>"; };
 		FB76E59A7154998AEA2DEA8E /* Robin.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Robin.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		"TEMP_41205162-DF10-4E4A-A1C9-8787D478D50E" /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
+		"TEMP_418C4981-3D93-4958-AADA-76AF0426DC69" /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -111,6 +113,7 @@
 			children = (
 				B8CA8F1B419AE854F52735B9 /* FilterSettings.swift */,
 				CCD4F2454BE18BBFB45E3C97 /* FilterSettingsStore.swift */,
+				E6DEDD0C1F67A8E29ADDFA2E /* XFilterBundleStore.swift */,
 				047A0AC61B15F8E408F14CCC /* XFilterInjector.swift */,
 			);
 			path = XFilter;
@@ -183,10 +186,10 @@
 			path = Resources;
 			sourceTree = "<group>";
 		};
-		"TEMP_CB9120FE-8C4E-441F-8BDC-74C70D89836E" /* ios */ = {
+		"TEMP_2E8B588C-3DE4-453A-9371-0DEE0EE5067A" /* ios */ = {
 			isa = PBXGroup;
 			children = (
-				"TEMP_41205162-DF10-4E4A-A1C9-8787D478D50E" /* Config.xcconfig */,
+				"TEMP_418C4981-3D93-4958-AADA-76AF0426DC69" /* Config.xcconfig */,
 			);
 			path = ios;
 			sourceTree = "<group>";
@@ -294,6 +297,7 @@
 				DBA8BC5FE8ACD108076940CE /* RobinApp.swift in Sources */,
 				4EF3D8A6203B361B3B274174 /* RootView.swift in Sources */,
 				7F97042ED66B0A5D69C8E605 /* SourceCredibilityService.swift in Sources */,
+				A4D61B034D24CC5707CF5A36 /* XFilterBundleStore.swift in Sources */,
 				195CDB735C4954CF5E4F2167 /* XFilterInjector.swift in Sources */,
 				356D328289FE5C68CDE749FC /* XWebFeedView.swift in Sources */,
 			);
@@ -310,7 +314,7 @@
 				CODE_SIGN_ENTITLEMENTS = Robin/Robin.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 90;
+				CURRENT_PROJECT_VERSION = 91;
 				DEVELOPMENT_TEAM = X5J5T5UT6J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Robin/Info.plist;
@@ -318,7 +322,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.2.49;
+				MARKETING_VERSION = 0.2.50;
 				OTHER_LDFLAGS = "$(inherited) -ObjC";
 				PRODUCT_BUNDLE_IDENTIFIER = org.evergreenlabs.robin;
 				PRODUCT_NAME = Robin;
@@ -336,7 +340,7 @@
 				CODE_SIGN_ENTITLEMENTS = Robin/RobinRelease.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 90;
+				CURRENT_PROJECT_VERSION = 91;
 				DEVELOPMENT_TEAM = X5J5T5UT6J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Robin/Info.plist;
@@ -344,7 +348,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.2.49;
+				MARKETING_VERSION = 0.2.50;
 				OTHER_LDFLAGS = "$(inherited) -ObjC";
 				PRODUCT_BUNDLE_IDENTIFIER = org.evergreenlabs.robin;
 				PRODUCT_NAME = Robin;
@@ -356,7 +360,7 @@
 		};
 		C47C3DAB46D9040153520C7E /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_41205162-DF10-4E4A-A1C9-8787D478D50E" /* Config.xcconfig */;
+			baseConfigurationReference = "TEMP_418C4981-3D93-4958-AADA-76AF0426DC69" /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -414,7 +418,7 @@
 		};
 		D80246C00E14E3392654CD99 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_41205162-DF10-4E4A-A1C9-8787D478D50E" /* Config.xcconfig */;
+			baseConfigurationReference = "TEMP_418C4981-3D93-4958-AADA-76AF0426DC69" /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;

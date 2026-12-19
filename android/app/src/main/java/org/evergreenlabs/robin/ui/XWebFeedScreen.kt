@@ -1296,6 +1296,9 @@ fun XWebFeedScreen(
         if (showBootCover) {
             showBootCover = false
             webViewRef?.alpha = 1f
+            if (AppGraph.isInitialized) {
+                AppGraph.xFilterBundle.recordBootFailure()
+            }
         }
     }
 
@@ -1370,6 +1373,9 @@ fun XWebFeedScreen(
         suppressNextHomeBootCoverState.value = false
         if (cleanBoot) {
             welcomeAutoRetryCount = 0
+            if (AppGraph.isInitialized) {
+                AppGraph.xFilterBundle.recordBootSuccess()
+            }
         }
         webViewRef?.alpha = 1f
         warmReloadJob?.cancel()

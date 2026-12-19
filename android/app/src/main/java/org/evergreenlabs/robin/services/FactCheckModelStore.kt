@@ -13,9 +13,11 @@ import com.google.firebase.remoteconfig.remoteConfigSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.evergreenlabs.robin.AppGraph
 import org.evergreenlabs.robin.BuildConfig
 import org.evergreenlabs.robin.model.FactCheckModelCatalog
 import org.evergreenlabs.robin.model.FactCheckModelOption
+import org.evergreenlabs.robin.xfilter.XFilterBundleStore
 
 /**
  * Manages the user's selected fact-check Gemini model and keeps the available
@@ -63,7 +65,10 @@ class FactCheckModelStore(
         }
         remoteConfig.setConfigSettingsAsync(configSettings)
         remoteConfig.setDefaultsAsync(
-            mapOf(FactCheckModelCatalog.REMOTE_CONFIG_KEY to FactCheckModelCatalog.DEFAULT_JSON),
+            mapOf(
+                FactCheckModelCatalog.REMOTE_CONFIG_KEY to FactCheckModelCatalog.DEFAULT_JSON,
+                XFilterBundleStore.REMOTE_CONFIG_KEY to "",
+            ),
         )
 
         applyRemoteConfig(remoteConfig)
@@ -80,7 +85,9 @@ class FactCheckModelStore(
         remoteConfig.addOnConfigUpdateListener(
             object : ConfigUpdateListener {
                 override fun onUpdate(configUpdate: ConfigUpdate) {
-                    if (!configUpdate.updatedKeys.contains(FactCheckModelCatalog.REMOTE_CONFIG_KEY)) {
+                    if (!configUpdate.updatedKeys.contains(FactCheckModelCatalog.REMOTE_CONFIG_KEY) &&
+                        !configUpdate.updatedKeys.contains(XFilterBundleStore.REMOTE_CONFIG_KEY)
+                    ) {
                         return
                     }
                     remoteConfig.activate().addOnCompleteListener { task ->
@@ -107,6 +114,11 @@ class FactCheckModelStore(
         _selectedModel.value = resolved
         if (resolved.id != storedId) {
             prefs.edit().putString(KEY, resolved.id).apply()
+        }
+        if (AppGraph.isInitialized) {
+            AppGraph.xFilterBundle.handleRemoteConfigManifest(
+                remoteConfig.getString(XFilterBundleStore.REMOTE_CONFIG_KEY),
+            )
         }
     }
 

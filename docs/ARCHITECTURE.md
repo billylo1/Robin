@@ -23,7 +23,7 @@ flowchart LR
   user --> native
   native --> webview
   filter --> webview
-  webview -- "long-press (400ms)" --> native
+  webview -- "long-press (750ms)" --> native
   native --> appcheck
   appcheck --> gemini
   native -- "Fact Check Request" --> gemini
@@ -37,6 +37,7 @@ flowchart LR
 | [`android/`](../android/) | Jetpack Compose (minSdk 33): `XWebFeedScreen` WebView + `assets/x-filter` inject. Fact-check bottom sheet via `GenerativeAIService` (Gemini 3.8 Flash) with App Check (`PlayIntegrity` in release, debug token in debug). Settings for text size, filter toggles, and X sign-out (cookie clear). Optional Sentry / Aptabase. See [`docs/webview-filter.md`](webview-filter.md) |
 | [`ios/`](../ios/) | SwiftUI (iOS 18+): `XWebFeedView` WKWebView + `Resources/x-filter` inject (parity with Android). Fact-check bottom sheet via `GenerativeAIService` (Gemini 3.8 Flash) with App Check (`AppAttest` / `DeviceCheck` in release, debug token in debug). Settings for text size, filter toggles, and X sign-out (`WKWebsiteDataStore`). Optional Sentry / Aptabase. See [`docs/webview-filter.md`](webview-filter.md) |
 | Fact-Checking & AI Logic | Native long-press bridge extracts tweet text, quote tweets, attached images (up to 4), author, and embedded links. Queries `gemini-3.8-flash` via Firebase AI Logic with Google Search grounding and low thinking level for low latency. Evaluates credibility (1-10), verdict, 3-point summary, key findings with truth chips, independent corroborating sources, and local MBFC publisher rating |
+| `x_filter_bundle` OTA | Signed `filter-core.{js,css}` bundles served from Firebase Hosting (`https://robin-evergreen.web.app/x-filter/<version>.json`) and pointed to by Remote Config `x_filter_bundle`. P-256 ECDSA verified on iOS (`XFilterBundleStore.swift`) and Android (`XFilterBundleStore.kt`), staged for next app launch only, with bundled fallback and 2-timeout boot-gate auto-rollback. Deploy via `node scripts/deploy-xfilter.cjs` |
 | [`fastlane/`](../fastlane/) | Homebrew Fastlane: `android beta` (Play internal testing), `ios beta` (TestFlight), `beta_both`. Secrets stay in env / local paths — not in git |
 | [`scripts/feed-credibility/`](../scripts/feed-credibility/) and [`web/feed-compare/`](../web/feed-compare/) | Local comparison of For You vs Following. A Chrome session reads both timelines (the public X API only has reverse-chronological Following). Posts are scored with the Simplifier credibility prompt. `node web/feed-compare/server.cjs` serves the UI on `127.0.0.1`. Not part of the shipped apps |
 | [`scripts/benchmark-filter.cjs`](../scripts/benchmark-filter.cjs) | On-device filter benchmark. The in-app controls are debug-only. See [`docs/performance-benchmark.md`](performance-benchmark.md) |

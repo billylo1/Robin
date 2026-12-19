@@ -1,0 +1,775 @@
+#!/usr/bin/env node
+"use strict";
+
+const assert = require("assert");
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+const iosFilterJsPath = path.join(
+  __dirname,
+  "..",
+  "ios",
+  "Robin",
+  "Resources",
+  "x-filter",
+  "filter-core.js"
+);
+const androidFilterJsPath = path.join(
+  __dirname,
+  "..",
+  "android",
+  "app",
+  "src",
+  "main",
+  "assets",
+  "x-filter",
+  "filter-core.js"
+);
+const iosFilterCssPath = path.join(
+  __dirname,
+  "..",
+  "ios",
+  "Robin",
+  "Resources",
+  "x-filter",
+  "filter-core.css"
+);
+const androidFilterCssPath = path.join(
+  __dirname,
+  "..",
+  "android",
+  "app",
+  "src",
+  "main",
+  "assets",
+  "x-filter",
+  "filter-core.css"
+);
+
+const iosJs = fs.readFileSync(iosFilterJsPath, "utf8");
+const androidJs = fs.readFileSync(androidFilterJsPath, "utf8");
+assert.strictEqual(
+  iosJs,
+  androidJs,
+  "iOS and Android filter-core.js copies must be byte-for-byte identical"
+);
+
+const iosCss = fs.readFileSync(iosFilterCssPath, "utf8");
+const androidCss = fs.readFileSync(androidFilterCssPath, "utf8");
+assert.strictEqual(
+  iosCss,
+  androidCss,
+  "iOS and Android filter-core.css copies must be byte-for-byte identical"
+);
+
+// Verify CSS suppresses native ~500ms callout/selection/drag on tweets while
+// preserving text selection inside editable inputs.
+assert(
+  iosCss.includes('article[data-testid="tweet"]') &&
+    iosCss.includes("-webkit-touch-callout: none !important;") &&
+    iosCss.includes("-webkit-user-select: none !important;") &&
+    iosCss.includes("user-select: none !important;") &&
+    iosCss.includes("-webkit-user-drag: none !important;") &&
+    iosCss.includes("-webkit-user-select: text !important;") &&
+    iosCss.includes("user-select: text !important;"),
+  "filter-core.css must suppress touch callout, user selection, and drag on tweets while allowing editable selection"
+);
+
+function matchesSimpleSelector(el, selector) {
+  if (!el || el.nodeType !== 1) return false;
+  const parts = selector.split(",").map((s) => s.trim());
+  return parts.some((part) => {
+    const tagMatch = /^([a-z0-9]+)/i.exec(part);
+    if (tagMatch && el.tagName.toLowerCase() !== tagMatch[1].toLowerCase()) {
+      return false;
+    }
+    const attrRegex = /\[([^\]=]+)(?:="([^"]*)")?\]/g;
+    let m;
+    while ((m = attrRegex.exec(part)) !== null) {
+      const attrName = m[1];
+      const attrVal = m[2];
+      const actual = el.getAttribute(attrName);
+      if (attrVal === undefined) {
+        if (actual == null) return false;
+      } else if (actual !== attrVal) {
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
+function createMockElement(tagName, attrs = {}, parent = null) {
+  const attrMap = new Map(
+    Object.entries(attrs).map(([k, v]) => [k, String(v)])
+  );
+  const classSet = new Set();
+  const el = {
+    nodeType: 1,
+    tagName: tagName.toUpperCase(),
+    parentElement: parent,
+    parentNode: parent,
+    children: [],
+    isConnected: true,
+    innerText: "",
+    textContent: "",
+    style: {
+      setProperty() {},
+      getPropertyValue() {
+        return "";
+      },
+      removeProperty() {},
+    },
+    classList: {
+      add(c) {
+        classSet.add(c);
+      },
+      remove(c) {
+        classSet.delete(c);
+      },
+      contains(c) {
+        return classSet.has(c);
+      },
+      toggle(c, force) {
+        if (force === undefined) {
+          if (classSet.has(c)) classSet.delete(c);
+          else classSet.add(c);
+        } else if (force) {
+          classSet.add(c);
+        } else {
+          classSet.delete(c);
+        }
+      },
+    },
+    getAttribute(k) {
+      return attrMap.has(k) ? attrMap.get(k) : null;
+    },
+    setAttribute(k, v) {
+      attrMap.set(k, String(v));
+    },
+    removeAttribute(k) {
+      attrMap.delete(k);
+    },
+    getBoundingClientRect() {
+      return { top: 0, left: 0, right: 390, bottom: 120, width: 390, height: 120 };
+    },
+    appendChild(child) {
+      child.parentElement = this;
+      child.parentNode = this;
+      this.children.push(child);
+      return child;
+    },
+    closest(selector) {
+      let cur = this;
+      while (cur) {
+        if (matchesSimpleSelector(cur, selector)) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    },
+    querySelector(selector) {
+      const results = this.querySelectorAll(selector);
+      return results.length ? results[0] : null;
+    },
+    querySelectorAll(selector) {
+      const out = [];
+      const walk = (node) => {
+        for (const child of node.children || []) {
+          if (matchesSimpleSelector(child, selector)) out.push(child);
+          walk(child);
+        }
+      };
+      // Special-case descendant selectors used by extractTweetData
+      if (selector === '[data-testid="tweetPhoto"] img, [data-testid="card.wrapper"] img') {
+        return [];
+      }
+      if (selector === 'a[href*="t.co"], [data-testid="card.wrapper"] a[href]') {
+        return [];
+      }
+      if (selector === 'a[href*="/status/"] time') {
+        return [];
+      }
+      if (selector === 'a[href*="/status/"]') {
+        const links = [];
+        const walkLinks = (node) => {
+          for (const child of node.children || []) {
+            if (
+              child.tagName === "A" &&
+              (child.getAttribute("href") || "").includes("/status/")
+            ) {
+              links.push(child);
+            }
+            walkLinks(child);
+          }
+        };
+        walkLinks(this);
+        return links;
+      }
+      walk(this);
+      return out;
+    },
+  };
+  if (parent) parent.appendChild(el);
+  return el;
+}
+
+function createTweet({ text = "Hello world", author = "Ada @ada", statusId = "1234567890" } = {}) {
+  const article = createMockElement("article", { "data-testid": "tweet" });
+  const userEl = createMockElement("div", { "data-testid": "User-Name" }, article);
+  userEl.innerText = author;
+  userEl.textContent = author;
+  const textEl = createMockElement("div", { "data-testid": "tweetText" }, article);
+  textEl.innerText = text;
+  textEl.textContent = text;
+  const linkEl = createMockElement(
+    "a",
+    { href: `/ada/status/${statusId}` },
+    article
+  );
+  linkEl.innerText = "2m";
+  return { article, textEl, userEl, linkEl };
+}
+
+function createHarness() {
+  let now = 1000;
+  let nextTimerId = 1;
+  const timers = new Map();
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const iosCalls = [];
+  const androidCalls = [];
+
+  class FakeDate extends Date {
+    constructor(...args) {
+      if (args.length === 0) super(now);
+      else super(...args);
+    }
+    static now() {
+      return now;
+    }
+  }
+
+  function fakeSetTimeout(fn, delay) {
+    const id = nextTimerId++;
+    const ms = Math.max(0, Number(delay) || 0);
+    timers.set(id, { id, fn, runAt: now + ms, interval: null });
+    return id;
+  }
+
+  function fakeClearTimeout(id) {
+    timers.delete(id);
+  }
+
+  function fakeSetInterval(fn, delay) {
+    const id = nextTimerId++;
+    const ms = Math.max(1, Number(delay) || 1);
+    timers.set(id, { id, fn, runAt: now + ms, interval: ms });
+    return id;
+  }
+
+  function fakeClearInterval(id) {
+    timers.delete(id);
+  }
+
+  function advanceBy(ms) {
+    const target = now + ms;
+    let safety = 0;
+    while (safety++ < 500) {
+      let next = null;
+      for (const entry of timers.values()) {
+        if (entry.runAt <= target) {
+          if (!next || entry.runAt < next.runAt || (entry.runAt === next.runAt && entry.id < next.id)) {
+            next = entry;
+          }
+        }
+      }
+      if (!next) break;
+      now = next.runAt;
+      if (next.interval != null) {
+        next.runAt = now + next.interval;
+        next.fn();
+      } else {
+        timers.delete(next.id);
+        next.fn();
+      }
+    }
+    now = target;
+  }
+
+  function addListener(map, type, fn) {
+    if (!map.has(type)) map.set(type, []);
+    map.get(type).push(fn);
+  }
+
+  function makeEvent(type, props = {}) {
+    const ev = Object.assign(
+      {
+        type,
+        defaultPrevented: false,
+        propagationStopped: false,
+        preventDefault() {
+          this.defaultPrevented = true;
+        },
+        stopPropagation() {
+          this.propagationStopped = true;
+        },
+      },
+      props
+    );
+    return ev;
+  }
+
+  function dispatchDoc(type, props = {}) {
+    const ev = makeEvent(type, props);
+    const list = docListeners.get(type) || [];
+    for (const fn of list) fn.call(document, ev);
+    return ev;
+  }
+
+  function dispatchWin(type, props = {}) {
+    const ev = makeEvent(type, props);
+    const list = winListeners.get(type) || [];
+    for (const fn of list) fn.call(window, ev);
+    return ev;
+  }
+
+  const head = createMockElement("head");
+  const body = createMockElement("body");
+  const documentElement = createMockElement("html");
+  documentElement.appendChild(head);
+  documentElement.appendChild(body);
+
+  const location = {
+    href: "https://x.com/home",
+    pathname: "/home",
+    search: "",
+    hash: "",
+    hostname: "x.com",
+    origin: "https://x.com",
+  };
+
+  const history = {
+    pushState(_state, _title, url) {
+      if (url) {
+        if (url.startsWith("http")) {
+          const parsed = new URL(url);
+          location.href = parsed.href;
+          location.pathname = parsed.pathname;
+          location.search = parsed.search;
+          location.hash = parsed.hash;
+        } else {
+          const parsed = new URL(url, location.origin);
+          location.href = parsed.href;
+          location.pathname = parsed.pathname;
+          location.search = parsed.search;
+          location.hash = parsed.hash;
+        }
+      }
+    },
+    replaceState(_state, _title, url) {
+      this.pushState(_state, _title, url);
+    },
+  };
+
+  const document = {
+    readyState: "complete",
+    hidden: false,
+    documentElement,
+    head,
+    body,
+    styleSheets: [],
+    getElementById() {
+      return null;
+    },
+    createElement(tag) {
+      return createMockElement(tag);
+    },
+    querySelector() {
+      return null;
+    },
+    querySelectorAll() {
+      return [];
+    },
+    addEventListener(type, fn) {
+      addListener(docListeners, type, fn);
+    },
+    removeEventListener() {},
+  };
+
+  const window = {
+    __ROBIN_SETTINGS__: {
+      forceFollowing: true,
+      hideForYouTab: true,
+      hidePromoted: true,
+      preferLatest: true,
+      hideWhoToFollow: true,
+      hideLiveContent: true,
+      hideOpenAppNags: true,
+      hidePageHeader: true,
+      forYouQualityFilter: "off",
+      fontScale: 1,
+    },
+    location,
+    history,
+    document,
+    innerHeight: 844,
+    innerWidth: 390,
+    scrollY: 0,
+    pageYOffset: 0,
+    webkit: {
+      messageHandlers: {
+        robinFactCheck: {
+          postMessage(payload) {
+            iosCalls.push(payload);
+          },
+        },
+      },
+    },
+    RobinFactCheck: {
+      factCheck(jsonStr) {
+        androidCalls.push(JSON.parse(jsonStr));
+      },
+    },
+    addEventListener(type, fn) {
+      addListener(winListeners, type, fn);
+    },
+    removeEventListener() {},
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClearTimeout,
+    setInterval: fakeSetInterval,
+    clearInterval: fakeClearInterval,
+    requestAnimationFrame: (fn) => fakeSetTimeout(fn, 16),
+    cancelAnimationFrame: fakeClearTimeout,
+    getComputedStyle() {
+      return { getPropertyValue: () => "", display: "block", position: "static" };
+    },
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+    scrollTo() {},
+  };
+
+  const sandbox = {
+    window,
+    document,
+    location,
+    history,
+    navigator: { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)" },
+    Date: FakeDate,
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClearTimeout,
+    setInterval: fakeSetInterval,
+    clearInterval: fakeClearInterval,
+    requestAnimationFrame: window.requestAnimationFrame,
+    cancelAnimationFrame: window.cancelAnimationFrame,
+    getComputedStyle: window.getComputedStyle,
+    MutationObserver: window.MutationObserver,
+    URL,
+    console,
+    Math,
+    JSON,
+    Object,
+    Array,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    Promise,
+    parseInt,
+    parseFloat,
+    isNaN,
+    isFinite,
+  };
+
+  vm.createContext(sandbox);
+  vm.runInContext(iosJs, sandbox, { filename: "filter-core.js" });
+
+  return {
+    window,
+    document,
+    location,
+    history,
+    iosCalls,
+    androidCalls,
+    advanceBy,
+    dispatchDoc,
+    dispatchWin,
+    now: () => now,
+  };
+}
+
+// 1. Single tap (pointerdown + pointerup at 80ms) never triggers fact-check
+{
+  const h = createHarness();
+  const { textEl } = createTweet();
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 100, clientY: 200, pointerId: 1, button: 0, isPrimary: true });
+  h.advanceBy(80);
+  h.dispatchDoc("pointerup", { target: textEl, clientX: 100, clientY: 200, pointerId: 1 });
+  h.advanceBy(1000);
+  assert.strictEqual(h.iosCalls.length, 0, "Single tap must not trigger iOS fact-check");
+  assert.strictEqual(h.androidCalls.length, 0, "Single tap must not trigger Android fact-check");
+}
+
+// 2. Single tap with missed pointerup cancelled by touchend never triggers
+{
+  const h = createHarness();
+  const { textEl } = createTweet();
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 100, clientY: 200, pointerId: 1, button: 0, isPrimary: true });
+  h.advanceBy(90);
+  h.dispatchDoc("touchend", { target: textEl });
+  h.advanceBy(1000);
+  assert.strictEqual(h.iosCalls.length, 0, "touchend must cancel pending fact-check timer");
+  assert.strictEqual(h.androidCalls.length, 0);
+}
+
+// 3. Single tap with missed pointerup and touchend cancelled by click never triggers
+{
+  const h = createHarness();
+  const { textEl } = createTweet();
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 100, clientY: 200, pointerId: 1, button: 0, isPrimary: true });
+  h.advanceBy(120);
+  const clickEv = h.dispatchDoc("click", { target: textEl });
+  assert.strictEqual(clickEv.defaultPrevented, false, "Normal tap click must not be suppressed");
+  h.advanceBy(1000);
+  assert.strictEqual(h.iosCalls.length, 0, "click must cancel pending fact-check timer");
+  assert.strictEqual(h.androidCalls.length, 0);
+}
+
+// 4. Single tap with missed pointerup cancelled by SPA navigation never triggers
+{
+  const h = createHarness();
+  const { textEl } = createTweet();
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 100, clientY: 200, pointerId: 1, button: 0, isPrimary: true });
+  h.advanceBy(150);
+  h.history.pushState({}, "", "/ada/status/1234567890");
+  h.advanceBy(1000);
+  assert.strictEqual(h.iosCalls.length, 0, "SPA navigation must cancel pending fact-check timer");
+  assert.strictEqual(h.androidCalls.length, 0);
+}
+
+// 5. Overlapping pointerdown without pointerup cancels first timer (no orphan misfire)
+{
+  const h = createHarness();
+  const tweet1 = createTweet({ text: "First tweet", statusId: "111" });
+  const tweet2 = createTweet({ text: "Second tweet", statusId: "222" });
+  h.dispatchDoc("pointerdown", { target: tweet1.textEl, clientX: 100, clientY: 100, pointerId: 1, button: 0, isPrimary: true });
+  h.advanceBy(300);
+  h.dispatchDoc("pointerdown", { target: tweet2.textEl, clientX: 100, clientY: 300, pointerId: 2, button: 0, isPrimary: true });
+  h.advanceBy(100);
+  h.dispatchDoc("pointerup", { target: tweet2.textEl, clientX: 100, clientY: 300, pointerId: 2 });
+  h.advanceBy(1000);
+  assert.strictEqual(h.iosCalls.length, 0, "Overlapping pointerdown must not leave an orphaned timer");
+  assert.strictEqual(h.androidCalls.length, 0);
+}
+
+// 6. Multi-touch cancels active hold and never triggers
+{
+  const h = createHarness();
+  const { textEl } = createTweet();
+  // Case A: secondary pointerdown
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 100, clientY: 200, pointerId: 1, button: 0, isPrimary: true });
+  h.advanceBy(200);
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 200, clientY: 250, pointerId: 2, button: 0, isPrimary: false });
+  h.advanceBy(1000);
+  assert.strictEqual(h.iosCalls.length, 0, "Secondary pointerdown must cancel active hold");
+
+  // Case B: touchstart with 2 touches
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 100, clientY: 200, pointerId: 3, button: 0, isPrimary: true });
+  h.advanceBy(200);
+  h.dispatchDoc("touchstart", { touches: [{ clientX: 100, clientY: 200 }, { clientX: 200, clientY: 200 }] });
+  h.advanceBy(1000);
+  assert.strictEqual(h.iosCalls.length, 0, "Two-finger touchstart must cancel active hold");
+}
+
+// 7. Short holds (500ms, 680ms) followed by pointerup do NOT trigger
+{
+  const h = createHarness();
+  const { textEl } = createTweet();
+
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 100, clientY: 200, pointerId: 1, button: 0, isPrimary: true });
+  h.advanceBy(500);
+  h.dispatchDoc("pointerup", { target: textEl, clientX: 100, clientY: 200, pointerId: 1 });
+  h.advanceBy(500);
+  assert.strictEqual(h.iosCalls.length, 0, "500ms hold must not trigger");
+
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 100, clientY: 200, pointerId: 2, button: 0, isPrimary: true });
+  h.advanceBy(680);
+  h.dispatchDoc("pointerup", { target: textEl, clientX: 100, clientY: 200, pointerId: 2 });
+  h.advanceBy(500);
+  assert.strictEqual(h.iosCalls.length, 0, "680ms hold must not trigger");
+}
+
+// 8. Early contextmenu at 400ms suppresses default/propagation without triggering early
+{
+  const h = createHarness();
+  const { textEl } = createTweet();
+
+  // Release at 550ms -> nothing triggers
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 100, clientY: 200, pointerId: 1, button: 0, isPrimary: true });
+  h.advanceBy(400);
+  const cm1 = h.dispatchDoc("contextmenu", { target: textEl });
+  assert.strictEqual(cm1.defaultPrevented, true, "Early contextmenu must be suppressed");
+  assert.strictEqual(cm1.propagationStopped, true, "Early contextmenu propagation must be stopped");
+  assert.strictEqual(h.iosCalls.length, 0, "Early contextmenu at 400ms must not trigger fact-check");
+  h.advanceBy(150);
+  h.dispatchDoc("pointerup", { target: textEl, clientX: 100, clientY: 200, pointerId: 1 });
+  h.advanceBy(500);
+  assert.strictEqual(h.iosCalls.length, 0, "Releasing at 550ms after early contextmenu must not trigger");
+
+  // Hold through 750ms -> triggers once
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 100, clientY: 200, pointerId: 2, button: 0, isPrimary: true });
+  h.advanceBy(400);
+  const cm2 = h.dispatchDoc("contextmenu", { target: textEl });
+  assert.strictEqual(cm2.defaultPrevented, true);
+  assert.strictEqual(h.iosCalls.length, 0);
+  h.advanceBy(349);
+  assert.strictEqual(h.iosCalls.length, 0, "Must not trigger at 749ms");
+  h.advanceBy(1);
+  assert.strictEqual(h.iosCalls.length, 1, "Must trigger once at 750ms");
+  assert.strictEqual(h.androidCalls.length, 1, "Must trigger Android bridge once at 750ms");
+}
+
+// 9. Genuine 750ms hold triggers once with correct payloads, suppresses post-hold click, allows next click
+{
+  const h = createHarness();
+  const { article, textEl } = createTweet({ text: "Verify this claim", author: "Grace @grace", statusId: "998877" });
+  const textNode = { nodeType: 3, parentElement: textEl };
+
+  h.dispatchDoc("pointerdown", { target: textNode, clientX: 120, clientY: 220, pointerId: 1, button: 0, isPrimary: true });
+  h.advanceBy(750);
+
+  assert.strictEqual(h.iosCalls.length, 1);
+  assert.strictEqual(h.androidCalls.length, 1);
+  assert.strictEqual(h.iosCalls[0].text, "Verify this claim");
+  assert.strictEqual(h.iosCalls[0].author, "Grace @grace");
+  assert.strictEqual(h.iosCalls[0].url, "https://x.com/i/status/998877");
+  assert.strictEqual(JSON.stringify(h.androidCalls[0]), JSON.stringify(h.iosCalls[0]));
+  assert.strictEqual(article.classList.contains("robin-factcheck-pulse"), true);
+
+  // Post-hold synthetic click must be suppressed
+  const synthClick = h.dispatchDoc("click", { target: textEl });
+  assert.strictEqual(synthClick.defaultPrevented, true, "Post-hold synthetic click must be suppressed");
+  assert.strictEqual(synthClick.propagationStopped, true);
+
+  // Post-hold contextmenu within 800ms must be suppressed
+  h.advanceBy(100);
+  const postCm = h.dispatchDoc("contextmenu", { target: textEl });
+  assert.strictEqual(postCm.defaultPrevented, true, "Post-hold contextmenu must be suppressed");
+
+  // Subsequent fresh pointerdown + click must pass through normally
+  h.advanceBy(50);
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 120, clientY: 220, pointerId: 2, button: 0, isPrimary: true });
+  h.advanceBy(50);
+  h.dispatchDoc("pointerup", { target: textEl, clientX: 120, clientY: 220, pointerId: 2 });
+  const freshClick = h.dispatchDoc("click", { target: textEl });
+  assert.strictEqual(freshClick.defaultPrevented, false, "Fresh click after new pointerdown must pass through");
+
+  // Pulse class removed after 600ms
+  h.advanceBy(600);
+  assert.strictEqual(article.classList.contains("robin-factcheck-pulse"), false);
+}
+
+// 10. Movement > 12px cancels hold; jitter <= 12px still fires at 750ms
+{
+  const h = createHarness();
+  const { textEl } = createTweet();
+
+  // pointermove > 12px cancels
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 100, clientY: 200, pointerId: 1, button: 0, isPrimary: true });
+  h.advanceBy(200);
+  h.dispatchDoc("pointermove", { target: textEl, clientX: 113, clientY: 200, pointerId: 1 });
+  h.advanceBy(1000);
+  assert.strictEqual(h.iosCalls.length, 0, "pointermove > 12px must cancel hold");
+
+  // touchmove > 12px cancels
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 100, clientY: 200, pointerId: 2, button: 0, isPrimary: true });
+  h.advanceBy(200);
+  h.dispatchDoc("touchmove", { touches: [{ clientX: 100, clientY: 213 }] });
+  h.advanceBy(1000);
+  assert.strictEqual(h.iosCalls.length, 0, "touchmove > 12px must cancel hold");
+
+  // jitter <= 12px still triggers
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 100, clientY: 200, pointerId: 3, button: 0, isPrimary: true });
+  h.advanceBy(200);
+  h.dispatchDoc("pointermove", { target: textEl, clientX: 112, clientY: 188, pointerId: 3 });
+  h.advanceBy(550);
+  assert.strictEqual(h.iosCalls.length, 1, "Jitter <= 12px must still trigger at 750ms");
+}
+
+// 11. Pressing interactive controls or video players does NOT start a long-press timer
+{
+  const h = createHarness();
+  const { article } = createTweet();
+  const button = createMockElement("button", {}, article);
+  const buttonIcon = createMockElement("svg", {}, button);
+  const input = createMockElement("input", {}, article);
+  const textarea = createMockElement("textarea", {}, article);
+  const video = createMockElement("video", {}, article);
+  const videoWrap = createMockElement("div", { "data-testid": "videoComponent" }, article);
+  const videoPoster = createMockElement("img", {}, videoWrap);
+
+  for (const target of [button, buttonIcon, input, textarea, video, videoPoster]) {
+    h.dispatchDoc("pointerdown", { target, clientX: 100, clientY: 200, pointerId: 1, button: 0, isPrimary: true });
+    h.advanceBy(1000);
+  }
+  assert.strictEqual(h.iosCalls.length, 0, "Interactive controls and videos must not trigger fact-check");
+  assert.strictEqual(h.androidCalls.length, 0);
+}
+
+// 12. Disconnected article or hidden document does NOT fire fact-check
+{
+  const h = createHarness();
+  const { article, textEl } = createTweet();
+
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 100, clientY: 200, pointerId: 1, button: 0, isPrimary: true });
+  h.advanceBy(300);
+  article.isConnected = false;
+  h.advanceBy(600);
+  assert.strictEqual(h.iosCalls.length, 0, "Disconnected article must not trigger fact-check");
+
+  article.isConnected = true;
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 100, clientY: 200, pointerId: 2, button: 0, isPrimary: true });
+  h.advanceBy(300);
+  h.document.hidden = true;
+  h.dispatchDoc("visibilitychange");
+  h.advanceBy(600);
+  assert.strictEqual(h.iosCalls.length, 0, "Hidden document must cancel and not trigger fact-check");
+}
+
+// 13. Right-click (button: 2) does not start fact-check and contextmenu is not suppressed
+{
+  const h = createHarness();
+  const { textEl } = createTweet();
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 100, clientY: 200, pointerId: 1, button: 2, isPrimary: true });
+  const cm = h.dispatchDoc("contextmenu", { target: textEl });
+  assert.strictEqual(cm.defaultPrevented, false, "Right-click contextmenu must not be suppressed");
+  h.advanceBy(1000);
+  assert.strictEqual(h.iosCalls.length, 0, "Right-click must not trigger fact-check");
+}
+
+// 14. Additional cancellations: blur and keydown
+{
+  const h = createHarness();
+  const { textEl } = createTweet();
+
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 100, clientY: 200, pointerId: 1, button: 0, isPrimary: true });
+  h.advanceBy(300);
+  h.dispatchWin("blur");
+  h.advanceBy(600);
+  assert.strictEqual(h.iosCalls.length, 0, "Window blur must cancel active hold");
+
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 100, clientY: 200, pointerId: 2, button: 0, isPrimary: true });
+  h.advanceBy(300);
+  h.dispatchDoc("keydown", { key: "Escape", target: textEl });
+  h.advanceBy(600);
+  assert.strictEqual(h.iosCalls.length, 0, "keydown must cancel active hold");
+}
+
+console.log("ALL FACT-CHECK LONG-PRESS TESTS PASSED!");
