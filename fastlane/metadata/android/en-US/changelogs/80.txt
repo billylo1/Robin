@@ -1,0 +1,1 @@
+Added an AI Filter Strictness setting (Relaxed, Balanced, or Strict) for the Smart (AI) quality filter so you can tune how aggressively low-value posts, fluff, and borderline slop are hidden.

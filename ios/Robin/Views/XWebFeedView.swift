@@ -366,6 +366,11 @@ struct XWebFeedView: View {
                 qualityFilteredCount = 0
                 revealFilteredSlop = false
             }
+            if oldSettings.forYouQualityStrictness != newSettings.forYouQualityStrictness {
+                Task {
+                    await FeedQualityService.shared.clearTweetCache()
+                }
+            }
             guard let webView else { return }
             updateUserScripts(webView: webView, settings: newSettings, fontScale: fontScale.scale)
             XFilterInjector.applySettingsOnly(
@@ -1213,9 +1218,10 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
                 posts.count
             )
             guard liveSettings.forYouQualityFilter == .ai, !posts.isEmpty else { return }
+            let strictness = liveSettings.forYouQualityStrictness
 
             Task { [weak webView] in
-                let result = await FeedQualityService.shared.classifyBatch(posts)
+                let result = await FeedQualityService.shared.classifyBatch(posts, strictness: strictness)
                 guard !result.hidden.isEmpty || !result.keptIds.isEmpty || !result.retryIds.isEmpty,
                       let encoded = try? JSONEncoder().encode(result),
                       let jsonStr = String(data: encoded, encoding: .utf8) else { return }

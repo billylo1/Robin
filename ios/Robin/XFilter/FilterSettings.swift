@@ -32,6 +32,31 @@ enum ForYouQualityFilterMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Strictness level for the Smart (AI) quality filter.
+enum SmartFilterStrictness: String, CaseIterable, Identifiable, Sendable {
+    case relaxed
+    case balanced
+    case strict
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .relaxed: "Relaxed"
+        case .balanced: "Balanced"
+        case .strict: "Strict"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .relaxed: "Hides only obvious bots, spam, and blatant bait."
+        case .balanced: "Hides clear slop, bait, and useless comments while keeping grounded commentary."
+        case .strict: "Aggressively filters fluff, generic summaries, weak arguments, and borderline slop."
+        }
+    }
+}
+
 /// Defaults for the injected x-filter core (no chrome.storage).
 /// Host serializes these onto `window.__ROBIN_SETTINGS__` before filter-core.js.
 struct FilterSettings: Equatable, Sendable {
@@ -52,6 +77,8 @@ struct FilterSettings: Equatable, Sendable {
     var allowedLanguages: [String] = []
     /// Hide non-human / aggregator / engagement-bait / useless posts on For You.
     var forYouQualityFilter: ForYouQualityFilterMode = .ai
+    /// How aggressively Smart (AI) filters slop and low-value posts.
+    var forYouQualityStrictness: SmartFilterStrictness = .balanced
 
     static let keywordMaxCount = 40
     static let keywordMaxLength = 80
@@ -122,7 +149,7 @@ struct FilterSettings: Equatable, Sendable {
         let keywords = hideKeywords.map(Self.jsonStringLiteral).joined(separator: ",")
         let languages = allowedLanguages.map(Self.jsonStringLiteral).joined(separator: ",")
         return """
-        {"forceFollowing":\(forceFollowing),"hideForYouTab":\(hideForYouTab),"hidePromoted":\(hidePromoted),"preferLatest":\(preferLatest),"hideWhoToFollow":\(hideWhoToFollow),"hideLiveContent":\(hideLiveContent),"hideOpenAppNags":\(hideOpenAppNags),"hidePageHeader":\(hidePageHeader),"hideKeywords":[\(keywords)],"allowedLanguages":[\(languages)],"forYouQualityFilter":"\(forYouQualityFilter.rawValue)","fontScale":\(fontScale)}
+        {"forceFollowing":\(forceFollowing),"hideForYouTab":\(hideForYouTab),"hidePromoted":\(hidePromoted),"preferLatest":\(preferLatest),"hideWhoToFollow":\(hideWhoToFollow),"hideLiveContent":\(hideLiveContent),"hideOpenAppNags":\(hideOpenAppNags),"hidePageHeader":\(hidePageHeader),"hideKeywords":[\(keywords)],"allowedLanguages":[\(languages)],"forYouQualityFilter":"\(forYouQualityFilter.rawValue)","forYouQualityStrictness":"\(forYouQualityStrictness.rawValue)","fontScale":\(fontScale)}
         """
     }
 

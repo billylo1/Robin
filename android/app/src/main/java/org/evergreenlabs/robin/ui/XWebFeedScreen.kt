@@ -289,6 +289,7 @@ private class FeedQualityBridge(
     private val context: Context,
     private val scope: kotlinx.coroutines.CoroutineScope,
     private val isAiEnabled: () -> Boolean,
+    private val getStrictness: () -> String,
     private val getWebView: () -> WebView?,
     private val onQualityStatus: (Boolean, Int, Boolean) -> Unit,
 ) {
@@ -302,9 +303,10 @@ private class FeedQualityBridge(
     @JavascriptInterface
     fun classifyBatch(jsonStr: String) {
         if (!isAiEnabled()) return
+        val strictness = getStrictness()
         scope.launch {
             val resultJson = org.evergreenlabs.robin.firebase.FeedQualityService
-                .classifyRawBatch(context, jsonStr) ?: return@launch
+                .classifyRawBatch(context, jsonStr, strictness) ?: return@launch
             main.post {
                 val wv = getWebView() ?: return@post
                 wv.evaluateJavascript(
@@ -1281,6 +1283,10 @@ fun XWebFeedScreen(
         }
     }
 
+    LaunchedEffect(filterSettings.forYouQualityStrictness) {
+        org.evergreenlabs.robin.firebase.FeedQualityService.clearTweetCache()
+    }
+
     fun toggleRevealFilteredSlop() {
         val next = !revealFilteredSlop
         revealFilteredSlop = next
@@ -1673,6 +1679,9 @@ fun XWebFeedScreen(
                             isAiEnabled = {
                                 liveFilterSettings.value.forYouQualityFilter ==
                                     ForYouQualityFilterMode.AI
+                            },
+                            getStrictness = {
+                                liveFilterSettings.value.forYouQualityStrictness.wireValue
                             },
                             getWebView = { webViewRef },
                             onQualityStatus = { active, count, revealed ->

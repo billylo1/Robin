@@ -66,6 +66,7 @@ private data class IncomingBatchPayload(
 @Serializable
 private data class CloudFunctionRequest(
     val posts: List<FeedQualityPost>,
+    val strictness: String = "balanced",
 )
 
 @Serializable
@@ -124,16 +125,27 @@ object FeedQualityService {
     private var authorStrikes: MutableMap<String, CachedAuthorStrike>? = null
     private val inFlightIds = HashSet<String>()
     private var activeRequests = 0
+    private var lastStrictness: String? = null
 
-    suspend fun classifyRawBatch(context: Context, rawJson: String): String? {
+    suspend fun classifyRawBatch(
+        context: Context,
+        rawJson: String,
+        strictness: String = "balanced",
+    ): String? {
         val incoming = runCatching {
             json.decodeFromString<IncomingBatchPayload>(rawJson)
         }.getOrNull() ?: return null
         if (incoming.posts.isEmpty()) return null
 
-        val result = classifyBatch(context.applicationContext, incoming.posts)
+        val result = classifyBatch(context.applicationContext, incoming.posts, strictness)
         if (result.hidden.isEmpty() && result.keptIds.isEmpty() && result.retryIds.isEmpty()) return null
         return runCatching { json.encodeToString(result) }.getOrNull()
+    }
+
+    suspend fun clearTweetCache() {
+        mutex.withLock {
+            tweetCache.clear()
+        }
     }
 
     suspend fun clearCaches(context: Context) {
@@ -152,6 +164,7 @@ object FeedQualityService {
     suspend fun classifyBatch(
         context: Context,
         posts: List<FeedQualityPost>,
+        strictness: String = "balanced",
     ): FeedQualityBridgeResponse {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val nowMs = System.currentTimeMillis()
@@ -161,6 +174,10 @@ object FeedQualityService {
 
         var budgetExhausted = false
         val shouldCallNetwork = mutex.withLock {
+            if (lastStrictness != null && lastStrictness != strictness) {
+                tweetCache.clear()
+            }
+            lastStrictness = strictness
             val authors = ensureAuthorCacheLoadedLocked(prefs, nowMs)
             for (post in posts) {
                 val handleKey = post.handle.trim().lowercase(Locale.ROOT)
@@ -240,7 +257,9 @@ object FeedQualityService {
                 postJson(
                     urlStr = endpoint,
                     appCheckToken = appCheckToken,
-                    body = json.encodeToString(CloudFunctionRequest(posts = uncached)),
+                    body = json.encodeToString(
+                        CloudFunctionRequest(posts = uncached, strictness = strictness),
+                    ),
                 )
             } ?: run {
                 retryIds = batchIds

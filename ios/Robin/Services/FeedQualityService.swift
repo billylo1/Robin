@@ -59,6 +59,7 @@ actor FeedQualityService {
 
     private struct CloudFunctionRequest: Encodable {
         var posts: [FeedQualityPost]
+        var strictness: String
     }
 
     private struct CloudFunctionResponse: Decodable {
@@ -91,6 +92,7 @@ actor FeedQualityService {
     private var authorStrikes: [String: CachedAuthorStrike]
     private var inFlightIds: Set<String> = []
     private var activeRequests = 0
+    private var lastStrictness: SmartFilterStrictness?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -98,7 +100,16 @@ actor FeedQualityService {
         self.authorStrikes = Self.loadExpiringMap(from: defaults, key: Self.authorStrikesKey, expiresAt: \.expiresAt)
     }
 
-    func classifyBatch(_ posts: [FeedQualityPost]) async -> FeedQualityBridgeResponse {
+    func classifyBatch(
+        _ posts: [FeedQualityPost],
+        strictness: SmartFilterStrictness = .balanced
+    ) async -> FeedQualityBridgeResponse {
+        if let previous = lastStrictness, previous != strictness {
+            tweetCache.removeAll()
+            tweetCacheOrder.removeAll()
+        }
+        lastStrictness = strictness
+
         let now = Date()
         let ts = now.timeIntervalSince1970
         var hidden: [FeedQualityHiddenItem] = []
@@ -177,7 +188,9 @@ actor FeedQualityService {
             request.timeoutInterval = Self.requestTimeout
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue(appCheckToken.token, forHTTPHeaderField: "X-Firebase-AppCheck")
-            request.httpBody = try JSONEncoder().encode(CloudFunctionRequest(posts: uncached))
+            request.httpBody = try JSONEncoder().encode(
+                CloudFunctionRequest(posts: uncached, strictness: strictness.rawValue)
+            )
 
             recordDailyBudgetUse(now: now)
 
@@ -272,6 +285,11 @@ actor FeedQualityService {
         }
 
         return FeedQualityBridgeResponse(keptIds: keptIds, hidden: hidden, retryIds: retryIds)
+    }
+
+    func clearTweetCache() {
+        tweetCache.removeAll()
+        tweetCacheOrder.removeAll()
     }
 
     func clearCaches() {

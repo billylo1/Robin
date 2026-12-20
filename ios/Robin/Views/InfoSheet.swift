@@ -121,12 +121,32 @@ struct InfoSheet: View {
                                 Text(mode.label).tag(mode)
                             }
                         }
+
+                        if filterStore.settings.forYouQualityFilter == .ai {
+                            Picker(
+                                "AI Filter Strictness",
+                                selection: Binding(
+                                    get: { filterStore.settings.forYouQualityStrictness },
+                                    set: { strictness in
+                                        filterStore.update { $0.forYouQualityStrictness = strictness }
+                                    }
+                                )
+                            ) {
+                                ForEach(SmartFilterStrictness.allCases) { level in
+                                    Text(level.label).tag(level)
+                                }
+                            }
+                        }
                     }
                 } header: {
                     Text("Home Feed")
                 } footer: {
                     if filterStore.settings.homeFeedMode == .forYou || !filterStore.settings.hidePageHeader {
-                        Text("Hides likely bots, non-human aggregators, engagement bait, AI slop, useless comments, and misleading or flawed claims on For You and category tabs. Following and followed accounts are never hidden.")
+                        if filterStore.settings.forYouQualityFilter == .ai {
+                            Text("\(filterStore.settings.forYouQualityStrictness.summary) Following and followed accounts are never hidden.")
+                        } else {
+                            Text("Hides likely bots, non-human aggregators, engagement bait, AI slop, useless comments, and misleading or flawed claims on For You and category tabs. Following and followed accounts are never hidden.")
+                        }
                     }
                 }
 

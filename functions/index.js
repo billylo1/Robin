@@ -30,6 +30,62 @@ const CATEGORY_KEEP_THRESHOLDS = {
   ai_slop: 0.22,
   useless_comment: 0.20,
 };
+const DEFAULT_STRICTNESS = "balanced";
+const STRICTNESS_PROFILES = {
+  relaxed: {
+    categoryKeepThresholds: {
+      non_human_aggregator: 0.20,
+      engagement_bait: 0.20,
+      ai_slop: 0.12,
+      useless_comment: 0.10,
+    },
+    accountWideThreshold: 0.92,
+    unfactualHideThreshold: 0.90,
+    invalidArgumentHideThreshold: 0.92,
+    defaultThreshold: 0.15,
+  },
+  balanced: {
+    categoryKeepThresholds: { ...CATEGORY_KEEP_THRESHOLDS },
+    accountWideThreshold: ACCOUNT_WIDE_THRESHOLD,
+    unfactualHideThreshold: UNFACTUAL_HIDE_THRESHOLD,
+    invalidArgumentHideThreshold: INVALID_ARGUMENT_HIDE_THRESHOLD,
+    defaultThreshold: 0.30,
+  },
+  strict: {
+    categoryKeepThresholds: {
+      non_human_aggregator: 0.55,
+      engagement_bait: 0.55,
+      ai_slop: 0.50,
+      useless_comment: 0.45,
+    },
+    accountWideThreshold: ACCOUNT_WIDE_THRESHOLD,
+    unfactualHideThreshold: 0.65,
+    invalidArgumentHideThreshold: 0.68,
+    defaultThreshold: 0.50,
+  },
+};
+
+function normalizeStrictness(raw) {
+  if (typeof raw !== "string") return DEFAULT_STRICTNESS;
+  const val = raw.trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(STRICTNESS_PROFILES, val)
+    ? val
+    : DEFAULT_STRICTNESS;
+}
+
+function highestNonKeepCategory(probs) {
+  if (!probs || typeof probs !== "object") return "keep";
+  let best = "keep";
+  let bestProb = 0;
+  for (const key of Object.keys(CATEGORY_KEEP_THRESHOLDS)) {
+    const val = probs[key];
+    if (typeof val === "number" && val > bestProb) {
+      bestProb = val;
+      best = key;
+    }
+  }
+  return best;
+}
 
 const CATEGORY_CRITERIA = {
   keep:
@@ -217,14 +273,28 @@ async function resolveDecisionModel(options = {}) {
   return decisionModelCache.inFlight;
 }
 
-function buildDecisionRequest(posts, model = DEFAULT_DECISION_MODEL) {
+function buildDecisionRequest(
+  posts,
+  model = DEFAULT_DECISION_MODEL,
+  strictness = DEFAULT_STRICTNESS
+) {
+  const resolvedStrictness = normalizeStrictness(strictness);
   const lines = [
     "You are evaluating X (Twitter) posts from an algorithmic 'For You' feed for author quality, factual credibility, and argument validity.",
     "Preserve original human authors sharing real work, ideas, demos, legitimate opinions, skeptical questions, or humor/satire.",
     "Flag non-human aggregators/repost farms, engagement bait, useless zero-substance comments, AI slop, demonstrably unfactual/misleading claims, and clearly fallacious or bad-faith arguments.",
     "Do NOT penalize unfamiliar recent news, new tech/paper releases, personal anecdotes, or reasonable debates as unfactual or invalid.",
-    "",
   ];
+  if (resolvedStrictness === "strict") {
+    lines.push(
+      "Strictness mode: STRICT. Be more selective about reader value: prefer flagging generic summaries, recycled takes, fluff, promo-heavy copy, low-effort replies, and borderline AI slop that do not add concrete insight, firsthand experience, or original substance."
+    );
+  } else if (resolvedStrictness === "relaxed") {
+    lines.push(
+      "Strictness mode: RELAXED. Only flag clear bots, spam, engagement bait, or blatantly worthless noise; keep borderline posts."
+    );
+  }
+  lines.push("");
   const questions = {};
 
   for (let i = 0; i < posts.length; i++) {
@@ -294,7 +364,13 @@ function buildDecisionRequest(posts, model = DEFAULT_DECISION_MODEL) {
   };
 }
 
-function parseDecisionVerdicts(posts, apiResponse) {
+function parseDecisionVerdicts(
+  posts,
+  apiResponse,
+  strictness = DEFAULT_STRICTNESS
+) {
+  const resolvedStrictness = normalizeStrictness(strictness);
+  const profile = STRICTNESS_PROFILES[resolvedStrictness];
   const answers = (apiResponse && apiResponse.answers) || {};
   const hidden = [];
 
@@ -314,11 +390,22 @@ function parseDecisionVerdicts(posts, apiResponse) {
         : choice === "keep"
         ? 1
         : 0;
+    const effectiveChoice =
+      choice !== "keep"
+        ? choice
+        : resolvedStrictness === "strict"
+        ? highestNonKeepCategory(probs)
+        : "keep";
     const threshold =
-      Object.prototype.hasOwnProperty.call(CATEGORY_KEEP_THRESHOLDS, choice)
-        ? CATEGORY_KEEP_THRESHOLDS[choice]
-        : 0.30;
-    const slopHide = Boolean(cls && choice && choice !== "keep" && keepProb < threshold);
+      Object.prototype.hasOwnProperty.call(
+        profile.categoryKeepThresholds,
+        effectiveChoice
+      )
+        ? profile.categoryKeepThresholds[effectiveChoice]
+        : profile.defaultThreshold;
+    const slopHide = Boolean(
+      cls && effectiveChoice && effectiveChoice !== "keep" && keepProb < threshold
+    );
     const unfactualProb = unfactual && typeof unfactual.noul === "number" ? unfactual.noul : 0;
     const badArgProb = badArg && typeof badArg.noul === "number" ? badArg.noul : 0;
 
@@ -327,22 +414,22 @@ function parseDecisionVerdicts(posts, apiResponse) {
         choice === "non_human_aggregator" &&
           acct &&
           typeof acct.noul === "number" &&
-          acct.noul >= ACCOUNT_WIDE_THRESHOLD
+          acct.noul >= profile.accountWideThreshold
       );
       hidden.push({
         id: p.id,
         handle: p.handle,
-        reason: choice,
+        reason: effectiveChoice,
         accountWide,
       });
-    } else if (unfactualProb >= UNFACTUAL_HIDE_THRESHOLD) {
+    } else if (unfactualProb >= profile.unfactualHideThreshold) {
       hidden.push({
         id: p.id,
         handle: p.handle,
         reason: "unfactual_claim",
         accountWide: false,
       });
-    } else if (badArgProb >= INVALID_ARGUMENT_HIDE_THRESHOLD) {
+    } else if (badArgProb >= profile.invalidArgumentHideThreshold) {
       hidden.push({
         id: p.id,
         handle: p.handle,
@@ -407,9 +494,10 @@ exports.classifyForYouFeed = onRequest(
       return;
     }
 
+    const strictness = normalizeStrictness(req.body && req.body.strictness);
     try {
       const decisionModel = await resolveDecisionModel();
-      const payload = buildDecisionRequest(posts, decisionModel);
+      const payload = buildDecisionRequest(posts, decisionModel, strictness);
       const upstream = await fetch(DECISIONS_ENDPOINT, {
         method: "POST",
         headers: {
@@ -429,7 +517,7 @@ exports.classifyForYouFeed = onRequest(
       }
 
       const data = await upstream.json();
-      const hidden = parseDecisionVerdicts(posts, data);
+      const hidden = parseDecisionVerdicts(posts, data, strictness);
       res.status(200).json({ hidden });
     } catch (err) {
       console.error("classifyForYouFeed failed:", err && err.message ? err.message : err);
@@ -441,6 +529,9 @@ exports.classifyForYouFeed = onRequest(
 exports._internal = {
   DEFAULT_DECISION_MODEL,
   REMOTE_CONFIG_DECISION_MODEL_KEY,
+  DEFAULT_STRICTNESS,
+  STRICTNESS_PROFILES,
+  normalizeStrictness,
   normalizeDecisionModelId,
   resolveDecisionModel,
   resetDecisionModelCache,

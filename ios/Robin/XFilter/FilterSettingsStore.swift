@@ -16,6 +16,7 @@ final class FilterSettingsStore {
         static let hideKeywords = "xfilter:hideKeywords"
         static let allowedLanguages = "xfilter:allowedLanguages"
         static let forYouQualityFilter = "xfilter:forYouQualityFilter"
+        static let forYouQualityStrictness = "xfilter:forYouQualityStrictness"
     }
 
     private let defaults: UserDefaults
@@ -47,6 +48,7 @@ final class FilterSettingsStore {
         defaults.set(s.hideKeywords, forKey: Keys.hideKeywords)
         defaults.set(s.allowedLanguages, forKey: Keys.allowedLanguages)
         defaults.set(s.forYouQualityFilter.rawValue, forKey: Keys.forYouQualityFilter)
+        defaults.set(s.forYouQualityStrictness.rawValue, forKey: Keys.forYouQualityStrictness)
         defaults.removeObject(forKey: "xfilter:hideComposeButton")
     }
 
@@ -73,7 +75,10 @@ final class FilterSettingsStore {
             ),
             forYouQualityFilter: defaults.string(forKey: Keys.forYouQualityFilter)
                 .flatMap(ForYouQualityFilterMode.init(rawValue:))
-                ?? d.forYouQualityFilter
+                ?? d.forYouQualityFilter,
+            forYouQualityStrictness: defaults.string(forKey: Keys.forYouQualityStrictness)
+                .flatMap(SmartFilterStrictness.init(rawValue:))
+                ?? d.forYouQualityStrictness
         )
     }
 }

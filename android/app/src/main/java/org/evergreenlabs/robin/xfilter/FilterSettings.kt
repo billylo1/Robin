@@ -22,6 +22,19 @@ enum class ForYouQualityFilterMode(val wireValue: String, val labelRes: Int) {
     }
 }
 
+/** Strictness level for the Smart (AI) quality filter. */
+enum class SmartFilterStrictness(val wireValue: String, val labelRes: Int, val summaryRes: Int) {
+    Relaxed("relaxed", R.string.filter_strictness_relaxed, R.string.filter_strictness_relaxed_summary),
+    Balanced("balanced", R.string.filter_strictness_balanced, R.string.filter_strictness_balanced_summary),
+    Strict("strict", R.string.filter_strictness_strict, R.string.filter_strictness_strict_summary),
+    ;
+
+    companion object {
+        fun fromWireValue(raw: String?): SmartFilterStrictness =
+            entries.firstOrNull { it.wireValue == raw } ?: Balanced
+    }
+}
+
 /**
  * Defaults for the injected x-filter core (no chrome.storage).
  * Host serializes these onto window.__ROBIN_SETTINGS__ before filter-core.js.
@@ -44,6 +57,8 @@ data class FilterSettings(
     val allowedLanguages: List<String> = emptyList(),
     /** Hide non-human / aggregator / engagement-bait / useless posts on For You. */
     val forYouQualityFilter: ForYouQualityFilterMode = ForYouQualityFilterMode.AI,
+    /** How aggressively Smart (AI) filters slop and low-value posts. */
+    val forYouQualityStrictness: SmartFilterStrictness = SmartFilterStrictness.Balanced,
 ) {
     /** Home feed mode for Settings UI (default: Following by time). */
     val homeFeedMode: HomeFeedMode
@@ -88,6 +103,7 @@ data class FilterSettings(
         }
         append("],")
         append("\"forYouQualityFilter\":").append(jsonStringLiteral(forYouQualityFilter.wireValue)).append(',')
+        append("\"forYouQualityStrictness\":").append(jsonStringLiteral(forYouQualityStrictness.wireValue)).append(',')
         append("\"fontScale\":").append(fontScale)
         append('}')
     }

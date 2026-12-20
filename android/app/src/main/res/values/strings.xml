@@ -37,6 +37,14 @@
     <string name="filter_quality_off">Off</string>
     <string name="filter_quality_local">Fast (Local)</string>
     <string name="filter_quality_ai">Smart (AI)</string>
+    <string name="filter_strictness_title">AI Filter Strictness</string>
+    <string name="filter_strictness_relaxed">Relaxed</string>
+    <string name="filter_strictness_balanced">Balanced</string>
+    <string name="filter_strictness_strict">Strict</string>
+    <string name="filter_strictness_relaxed_summary">Hides only obvious bots, spam, and blatant bait.</string>
+    <string name="filter_strictness_balanced_summary">Hides clear slop, bait, and useless comments while keeping grounded commentary.</string>
+    <string name="filter_strictness_strict_summary">Aggressively filters fluff, generic summaries, weak arguments, and borderline slop.</string>
+    <string name="filter_strictness_footer">%1$s Following and followed accounts are never hidden.</string>
     <string name="filter_quality_footer">Hides likely bots, non-human aggregators, engagement bait, AI slop, useless comments, and misleading or flawed claims on For You and category tabs. Following and followed accounts are never hidden.</string>
     <string name="fact_check_model_title">Fact Check Model</string>
     <string name="fact_check_model_footer">Choose which low-cost Gemini model checks posts. New low-cost models appear automatically when available.</string>

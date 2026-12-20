@@ -65,6 +65,7 @@ import org.evergreenlabs.robin.services.FeedRefreshIntervalStore
 import org.evergreenlabs.robin.services.FontScaleStore
 import org.evergreenlabs.robin.xfilter.FilterSettings
 import org.evergreenlabs.robin.xfilter.ForYouQualityFilterMode
+import org.evergreenlabs.robin.xfilter.SmartFilterStrictness
 import org.evergreenlabs.robin.xfilter.HomeFeedMode
 
 /**
@@ -518,9 +519,68 @@ private fun HomeFeedSection(onDismiss: () -> Unit = {}) {
                 }
             }
         }
+        if (settings.forYouQualityFilter == ForYouQualityFilterMode.AI) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = stringResource(R.string.filter_strictness_title),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .selectableGroup(),
+                ) {
+                    SmartFilterStrictness.entries.forEach { level ->
+                        val selected = settings.forYouQualityStrictness == level
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = SettingsRowMinHeight)
+                                .selectable(
+                                    selected = selected,
+                                    onClick = {
+                                        if (settings.forYouQualityStrictness != level) {
+                                            scope.launch {
+                                                store.update { it.copy(forYouQualityStrictness = level) }
+                                            }
+                                        }
+                                    },
+                                    role = Role.RadioButton,
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                onClick = null,
+                            )
+                            Text(
+                                text = stringResource(level.labelRes),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(start = 8.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = stringResource(R.string.filter_quality_footer),
+            text = if (settings.forYouQualityFilter == ForYouQualityFilterMode.AI) {
+                stringResource(
+                    R.string.filter_strictness_footer,
+                    stringResource(settings.forYouQualityStrictness.summaryRes),
+                )
+            } else {
+                stringResource(R.string.filter_quality_footer)
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

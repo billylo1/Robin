@@ -2585,6 +2585,76 @@ async function runTests() {
     );
   }
 
+  // Test 15: Cloud Function strictness profiles (relaxed / balanced / strict)
+  {
+    const fn = require(path.resolve(__dirname, "../functions/index.js"))._internal;
+    assert.strictEqual(fn.normalizeStrictness(undefined), "balanced");
+    assert.strictEqual(fn.normalizeStrictness("unknown"), "balanced");
+    assert.strictEqual(fn.normalizeStrictness(" STRICT "), "strict");
+    assert.strictEqual(fn.normalizeStrictness("relaxed"), "relaxed");
+
+    const samplePosts = [
+      { id: "1", handle: "borderline_slop", text: "Here are 5 tips to boost productivity..." },
+      { id: "2", handle: "borderline_keep", text: "AI is changing everything in 2026." },
+      { id: "3", handle: "solid_human", text: "Just measured 18% lower latency after removing a lock." },
+      { id: "4", handle: "mild_unfactual", text: "Drinking vinegar cures diabetes in 3 days." },
+      { id: "5", handle: "mild_bad_arg", text: "One person crashed so nobody should drive." },
+      { id: "6", handle: "edge_agg", text: "Via @someone: viral clip" },
+    ];
+
+    const strictReq = fn.buildDecisionRequest(samplePosts, undefined, "strict");
+    const balancedReq = fn.buildDecisionRequest(samplePosts, undefined, "balanced");
+    const relaxedReq = fn.buildDecisionRequest(samplePosts, undefined, "relaxed");
+    assert(strictReq.input.includes("Strictness mode: STRICT"), "15: strict prompt hint missing");
+    assert(relaxedReq.input.includes("Strictness mode: RELAXED"), "15: relaxed prompt hint missing");
+    assert(!balancedReq.input.includes("Strictness mode:"), "15: balanced prompt should stay unchanged");
+
+    const apiResponse = {
+      answers: {
+        p0_class: { choice: "ai_slop", probabilities: { keep: 0.38, ai_slop: 0.55 } },
+        p1_class: { choice: "keep", probabilities: { keep: 0.42, ai_slop: 0.38, useless_comment: 0.20 } },
+        p2_class: { choice: "keep", probabilities: { keep: 0.85, ai_slop: 0.10 } },
+        p3_class: { choice: "keep", probabilities: { keep: 0.80 } },
+        p3_unfactual: { noul: 0.72 },
+        p4_class: { choice: "keep", probabilities: { keep: 0.80 } },
+        p4_bad_argument: { noul: 0.74 },
+        p5_class: { choice: "keep", probabilities: { keep: 0.48, non_human_aggregator: 0.45 } },
+        p5_account_wide: { noul: 0.99 },
+      },
+    };
+
+    const strictHidden = fn.parseDecisionVerdicts(samplePosts, apiResponse, "strict");
+    const balancedHidden = fn.parseDecisionVerdicts(samplePosts, apiResponse, "balanced");
+    const relaxedHidden = fn.parseDecisionVerdicts(samplePosts, apiResponse, "relaxed");
+
+    const byId = (list) => Object.fromEntries(list.map((x) => [x.id, x]));
+    const sMap = byId(strictHidden);
+    const bMap = byId(balancedHidden);
+    const rMap = byId(relaxedHidden);
+
+    assert.strictEqual(sMap["1"]?.reason, "ai_slop", "15: strict hides borderline ai_slop");
+    assert.strictEqual(bMap["1"], undefined, "15: balanced keeps borderline ai_slop (keep=0.38 >= 0.22)");
+    assert.strictEqual(rMap["1"], undefined, "15: relaxed keeps borderline ai_slop");
+
+    assert.strictEqual(sMap["2"]?.reason, "ai_slop", "15: strict hides borderline keep via highest non-keep category");
+    assert.strictEqual(bMap["2"], undefined, "15: balanced keeps choice=keep");
+
+    assert.strictEqual(sMap["3"], undefined, "15: strict still keeps strong human post");
+
+    assert.strictEqual(sMap["4"]?.reason, "unfactual_claim", "15: strict hides unfactual=0.72 >= 0.65");
+    assert.strictEqual(bMap["4"], undefined, "15: balanced keeps unfactual=0.72 < 0.80");
+
+    assert.strictEqual(sMap["5"]?.reason, "invalid_argument", "15: strict hides bad_argument=0.74 >= 0.68");
+    assert.strictEqual(bMap["5"], undefined, "15: balanced keeps bad_argument=0.74 < 0.85");
+
+    assert.strictEqual(sMap["6"]?.reason, "non_human_aggregator", "15: strict hides borderline aggregator");
+    assert.strictEqual(
+      sMap["6"]?.accountWide,
+      false,
+      "15: effectiveChoice promotion must never trigger 14-day accountWide ban"
+    );
+  }
+
   console.log("ALL FOR YOU QUALITY FILTER TESTS PASSED!");
 }
 
