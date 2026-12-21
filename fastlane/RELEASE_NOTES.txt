@@ -1,3 +1,4 @@
+Improved long-press fact-checking reliability so holding on a post consistently opens the fact-check sheet.
 Added an AI Filter Strictness setting (Relaxed, Balanced, or Strict) for the Smart (AI) quality filter so you can tune how aggressively low-value posts, fluff, and borderline slop are hidden.
 Improved home feed loading and recovery across more languages, fixed hidden-header tab detection, and reduced false-positive diagnostic reports when offline or in the background.
 Improved long-press fact-checking so single taps no longer trigger it accidentally, and added faster background updates for feed filtering improvements between app releases.

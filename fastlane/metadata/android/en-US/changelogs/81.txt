@@ -1,0 +1,1 @@
+Improved long-press fact-checking reliability so holding on a post consistently opens the fact-check sheet.

@@ -1,1 +1,1 @@
-Added an AI Filter Strictness setting (Relaxed, Balanced, or Strict) for the Smart (AI) quality filter so you can tune how aggressively low-value posts, fluff, and borderline slop are hidden.
+Improved long-press fact-checking reliability so holding on a post consistently opens the fact-check sheet.
