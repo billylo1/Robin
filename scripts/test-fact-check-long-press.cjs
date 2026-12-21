@@ -372,6 +372,7 @@ function createHarness() {
     },
   };
 
+  let hitTestResult = null;
   const document = {
     readyState: "complete",
     hidden: false,
@@ -379,6 +380,9 @@ function createHarness() {
     head,
     body,
     styleSheets: [],
+    elementFromPoint() {
+      return hitTestResult;
+    },
     getElementById() {
       return null;
     },
@@ -501,6 +505,9 @@ function createHarness() {
     advanceBy,
     dispatchDoc,
     dispatchWin,
+    setHitTest: (el) => {
+      hitTestResult = el;
+    },
     now: () => now,
   };
 }
@@ -770,6 +777,126 @@ function createHarness() {
   h.dispatchDoc("keydown", { key: "Escape", target: textEl });
   h.advanceBy(600);
   assert.strictEqual(h.iosCalls.length, 0, "keydown must cancel active hold");
+}
+
+// 15. iOS native long-press bridge recovers after WKContentView fires pointercancel/touchcancel at ~500ms
+{
+  const h = createHarness();
+  const { article, textEl } = createTweet({ text: "iOS hold claim", author: "Linus @linus", statusId: "445566" });
+  h.setHitTest(textEl);
+
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 140, clientY: 320, pointerId: 1, button: 0, isPrimary: true });
+  h.advanceBy(500);
+  // iOS WKContentView cancels web touches at ~500ms
+  h.dispatchDoc("touchcancel", { target: textEl });
+  h.dispatchDoc("pointercancel", { target: textEl, pointerId: 1 });
+  h.advanceBy(250);
+  assert.strictEqual(h.iosCalls.length, 0, "JS timer alone must stay cancelled after pointercancel/touchcancel");
+
+  // Native 750ms UILongPressGestureRecognizer invokes __ROBIN_NATIVE_LONG_PRESS__(x, y)
+  const triggered = h.window.__ROBIN_NATIVE_LONG_PRESS__(140, 320);
+  assert.strictEqual(triggered, true, "Native long-press bridge must trigger fact-check on tweet");
+  assert.strictEqual(h.iosCalls.length, 1);
+  assert.strictEqual(h.iosCalls[0].text, "iOS hold claim");
+  assert.strictEqual(h.iosCalls[0].url, "https://x.com/i/status/445566");
+  assert.strictEqual(article.classList.contains("robin-factcheck-pulse"), true);
+
+  // Subsequent synthetic click is suppressed
+  const synthClick = h.dispatchDoc("click", { target: textEl });
+  assert.strictEqual(synthClick.defaultPrevented, true, "Post-native-long-press click must be suppressed");
+}
+
+// 16. Native long-press bridge falls back to pending pointerdown article if elementFromPoint misses after OS cancel,
+//     but NOT after pointerup/touchend or movement > 12px
+{
+  const h = createHarness();
+  const { textEl } = createTweet({ text: "Fallback claim", statusId: "778899" });
+  h.setHitTest(null);
+
+  // OS cancel preserves pending fallback for native recognizer
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 120, clientY: 220, pointerId: 1, button: 0, isPrimary: true });
+  h.advanceBy(500);
+  h.dispatchDoc("pointercancel", { target: textEl, pointerId: 1 });
+  h.advanceBy(250);
+  assert.strictEqual(h.window.__ROBIN_NATIVE_LONG_PRESS__(120, 220), true);
+  assert.strictEqual(h.iosCalls.length, 1);
+
+  // Advance past dedupe window; pointerup clears pending fallback so native call with null hit does not misfire
+  h.advanceBy(600);
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 120, clientY: 220, pointerId: 2, button: 0, isPrimary: true });
+  h.advanceBy(100);
+  h.dispatchDoc("pointerup", { target: textEl, pointerId: 2 });
+  assert.strictEqual(h.window.__ROBIN_NATIVE_LONG_PRESS__(120, 220), false);
+  assert.strictEqual(h.iosCalls.length, 1);
+}
+
+// 17. Deduplication: JS timer + native long-press bridge on the same press trigger only once
+{
+  const h = createHarness();
+  const { textEl } = createTweet({ text: "Dedupe claim", statusId: "112233" });
+  h.setHitTest(textEl);
+
+  // Case A: JS timer fires at 750ms, native fires 10ms later -> 1 trigger total
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 100, clientY: 200, pointerId: 1, button: 0, isPrimary: true });
+  h.advanceBy(750);
+  assert.strictEqual(h.iosCalls.length, 1);
+  h.advanceBy(10);
+  assert.strictEqual(h.window.__ROBIN_NATIVE_LONG_PRESS__(100, 200), false);
+  assert.strictEqual(h.iosCalls.length, 1, "Native bridge must not double-trigger after JS timer");
+
+  // Advance past dedupe window
+  h.advanceBy(600);
+
+  // Case B: Native fires at 745ms, JS timer would have fired 5ms later -> 1 trigger total
+  h.dispatchDoc("pointerdown", { target: textEl, clientX: 100, clientY: 200, pointerId: 2, button: 0, isPrimary: true });
+  h.advanceBy(745);
+  assert.strictEqual(h.window.__ROBIN_NATIVE_LONG_PRESS__(100, 200), true);
+  h.advanceBy(100);
+  assert.strictEqual(h.iosCalls.length, 2, "JS timer must be cancelled / deduped after native bridge fires");
+}
+
+// 18. Native long-press bridge ignores excluded controls, non-tweet elements, and hidden documents
+{
+  const h = createHarness();
+  const { article, textEl } = createTweet({ text: "Excluded test", statusId: "556677" });
+  const button = createMockElement("button", {}, article);
+  const buttonIcon = createMockElement("svg", {}, button);
+  const videoWrap = createMockElement("div", { "data-testid": "videoComponent" }, article);
+  const videoPoster = createMockElement("img", {}, videoWrap);
+  const outsideDiv = createMockElement("div", {});
+
+  for (const target of [button, buttonIcon, videoPoster, outsideDiv]) {
+    h.setHitTest(target);
+    assert.strictEqual(
+      h.window.__ROBIN_NATIVE_LONG_PRESS__(100, 200),
+      false,
+      "Native bridge must ignore excluded controls and non-tweet elements"
+    );
+  }
+
+  h.setHitTest(textEl);
+  h.document.hidden = true;
+  assert.strictEqual(
+    h.window.__ROBIN_NATIVE_LONG_PRESS__(100, 200),
+    false,
+    "Native bridge must not trigger when document is hidden"
+  );
+  assert.strictEqual(h.iosCalls.length, 0);
+}
+
+// 19. Verify iOS WKWebView native long-press wiring in XWebFeedView.swift
+{
+  const iosWebFeedPath = path.join(__dirname, "..", "ios", "Robin", "Views", "XWebFeedView.swift");
+  const swiftSrc = fs.readFileSync(iosWebFeedPath, "utf8");
+  assert(
+    swiftSrc.includes("wv.allowsLinkPreview = false") &&
+      swiftSrc.includes("UILongPressGestureRecognizer") &&
+      swiftSrc.includes("factCheckLongPress.minimumPressDuration = 0.75") &&
+      swiftSrc.includes("factCheckLongPress.allowableMovement = 12") &&
+      swiftSrc.includes("handleFactCheckLongPress") &&
+      swiftSrc.includes("window.__ROBIN_NATIVE_LONG_PRESS__"),
+    "XWebFeedView.swift must configure allowsLinkPreview = false and native 750ms UILongPressGestureRecognizer bridged to __ROBIN_NATIVE_LONG_PRESS__"
+  );
 }
 
 console.log("ALL FACT-CHECK LONG-PRESS TESTS PASSED!");

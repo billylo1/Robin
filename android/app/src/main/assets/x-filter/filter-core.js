@@ -6215,18 +6215,27 @@
   // --- Long-press to Fact-Check ---
   var FACT_CHECK_LONG_PRESS_MS = 750;
   var FACT_CHECK_MOVE_TOLERANCE_PX = 12;
+  var FACT_CHECK_DEDUPE_MS = 500;
   var factCheckTimer = null;
   var factCheckTargetArticle = null;
   var factCheckPointerId = null;
   var factCheckStartX = 0;
   var factCheckStartY = 0;
   var factCheckStartTime = 0;
+  var factCheckPendingNativeArticle = null;
+  var factCheckPendingNativeTime = 0;
+  var lastFactCheckTriggeredAt = 0;
   var suppressNextContextMenu = false;
   var suppressNextContextMenuTimer = null;
   var suppressNextClick = false;
   var suppressNextClickTimer = null;
 
-  function cancelFactCheck() {
+  function clearFactCheckNativeFallback() {
+    factCheckPendingNativeArticle = null;
+    factCheckPendingNativeTime = 0;
+  }
+
+  function cancelFactCheck(preserveNativeFallback) {
     if (factCheckTimer) {
       clearTimeout(factCheckTimer);
       factCheckTimer = null;
@@ -6234,6 +6243,36 @@
     factCheckTargetArticle = null;
     factCheckPointerId = null;
     factCheckStartTime = 0;
+    if (preserveNativeFallback !== true) {
+      clearFactCheckNativeFallback();
+    }
+  }
+
+  function cancelFactCheckOnOSCancel() {
+    // Keep the pending article candidate so iOS's native 750ms UILongPressGestureRecognizer
+    // can still resolve the same hold if WKContentView fired touchcancel/pointercancel at ~500ms.
+    cancelFactCheck(true);
+  }
+
+  function isFactCheckExcludedTarget(targetEl) {
+    if (!targetEl) return false;
+    var tag = (targetEl.tagName || "").toLowerCase();
+    if (
+      tag === "input" ||
+      tag === "textarea" ||
+      tag === "select" ||
+      tag === "button" ||
+      tag === "video" ||
+      tag === "audio"
+    ) {
+      return true;
+    }
+    return !!(
+      targetEl.closest &&
+      targetEl.closest(
+        'button, input, textarea, select, [contenteditable="true"], video, audio, [data-testid="videoComponent"]'
+      )
+    );
   }
 
   function clearSuppressNextContextMenu() {
@@ -6305,8 +6344,15 @@
   }
 
   function triggerFactCheck(article) {
+    var now = Date.now();
+    if (lastFactCheckTriggeredAt && now - lastFactCheckTriggeredAt < FACT_CHECK_DEDUPE_MS) {
+      return false;
+    }
     var payload = extractTweetData(article);
-    if (!payload || (!payload.text && (!payload.images || payload.images.length === 0))) return;
+    if (!payload || (!payload.text && (!payload.images || payload.images.length === 0))) return false;
+
+    lastFactCheckTriggeredAt = now;
+    clearFactCheckNativeFallback();
 
     article.classList.add("robin-factcheck-pulse");
     setTimeout(function () {
@@ -6329,7 +6375,47 @@
         window.RobinFactCheck.factCheck(JSON.stringify(payload));
       }
     } catch (e) {}
+    return true;
   }
+
+  // Invoked by iOS's native 750ms UILongPressGestureRecognizer, which survives
+  // WKContentView cancelling web touches at ~500ms.
+  window.__ROBIN_NATIVE_LONG_PRESS__ = function (x, y) {
+    if (document.hidden) return false;
+    var pendingArt = factCheckPendingNativeArticle;
+    var pendingTime = factCheckPendingNativeTime;
+    cancelFactCheck();
+
+    var hit = null;
+    if (
+      typeof document.elementFromPoint === "function" &&
+      typeof x === "number" &&
+      typeof y === "number" &&
+      isFinite(x) &&
+      isFinite(y)
+    ) {
+      try {
+        hit = asElement(document.elementFromPoint(x, y));
+      } catch (eHit) {}
+    }
+
+    if (hit && isFactCheckExcludedTarget(hit)) {
+      return false;
+    }
+
+    var art = hit && hit.closest ? hit.closest('article[data-testid="tweet"]') : null;
+    if (
+      !art &&
+      pendingArt &&
+      pendingArt.isConnected !== false &&
+      Date.now() - pendingTime <= 1500
+    ) {
+      art = pendingArt;
+    }
+
+    if (!art || art.isConnected === false) return false;
+    return triggerFactCheck(art);
+  };
 
   document.addEventListener(
     "pointerdown",
@@ -6346,28 +6432,16 @@
       var targetEl = asElement(e.target);
       var art = targetEl && targetEl.closest ? targetEl.closest('article[data-testid="tweet"]') : null;
       if (art && isPrimary && isPrimaryButton && !hasModifier) {
-        var tag = (targetEl.tagName || "").toLowerCase();
-        var isExcludedTag =
-          tag === "input" ||
-          tag === "textarea" ||
-          tag === "select" ||
-          tag === "button" ||
-          tag === "video" ||
-          tag === "audio";
-        var inExcludedControl = !!(
-          targetEl.closest &&
-          targetEl.closest(
-            'button, input, textarea, select, [contenteditable="true"], video, audio, [data-testid="videoComponent"]'
-          )
-        );
         // Don't start the long-press fact-check timer on interactive controls
         // or video players — the play control / poster sit outside <video>.
-        if (!isExcludedTag && !inExcludedControl) {
+        if (!isFactCheckExcludedTarget(targetEl)) {
           factCheckTargetArticle = art;
           factCheckPointerId = e.pointerId !== undefined ? e.pointerId : null;
           factCheckStartX = e.clientX;
           factCheckStartY = e.clientY;
           factCheckStartTime = Date.now();
+          factCheckPendingNativeArticle = art;
+          factCheckPendingNativeTime = factCheckStartTime;
           factCheckTimer = setTimeout(function () {
             var targetArt = factCheckTargetArticle;
             var elapsed = Date.now() - factCheckStartTime;
@@ -6395,7 +6469,7 @@
     "pointermove",
     function (e) {
       if (
-        factCheckTimer &&
+        (factCheckTimer || factCheckPendingNativeArticle) &&
         (factCheckPointerId === null || e.pointerId === undefined || e.pointerId === factCheckPointerId)
       ) {
         if (
@@ -6412,10 +6486,10 @@
     },
     true
   );
-  document.addEventListener("pointerup", cancelFactCheck, true);
-  document.addEventListener("pointercancel", cancelFactCheck, true);
-  document.addEventListener("touchend", cancelFactCheck, true);
-  document.addEventListener("touchcancel", cancelFactCheck, true);
+  document.addEventListener("pointerup", function () { cancelFactCheck(); }, true);
+  document.addEventListener("pointercancel", cancelFactCheckOnOSCancel, true);
+  document.addEventListener("touchend", function () { cancelFactCheck(); }, true);
+  document.addEventListener("touchcancel", cancelFactCheckOnOSCancel, true);
   document.addEventListener(
     "touchstart",
     function (e) {
@@ -6426,7 +6500,7 @@
   document.addEventListener(
     "touchmove",
     function (e) {
-      if (!factCheckTimer || !e.touches || !e.touches.length) return;
+      if ((!factCheckTimer && !factCheckPendingNativeArticle) || !e.touches || !e.touches.length) return;
       if (e.touches.length > 1) {
         cancelFactCheck();
         return;
@@ -6441,7 +6515,7 @@
     },
     { capture: true, passive: true }
   );
-  window.addEventListener("blur", cancelFactCheck);
+  window.addEventListener("blur", function () { cancelFactCheck(); });
   document.addEventListener("visibilitychange", function () {
     if (document.hidden) cancelFactCheck();
   });
@@ -6513,7 +6587,6 @@
   window.addEventListener(
     "scroll",
     function (e) {
-      cancelFactCheck();
       var t = e.target;
       var isNonDoc = t && t !== window && t !== document && typeof t.scrollTop === "number";
       if (
@@ -6524,6 +6597,7 @@
       ) {
         return;
       }
+      cancelFactCheck();
       var el = isNonDoc
         ? t
         : document.scrollingElement || document.documentElement;

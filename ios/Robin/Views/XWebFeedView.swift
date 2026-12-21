@@ -1038,6 +1038,7 @@ private struct XWebViewRepresentable: UIViewRepresentable {
         wv.navigationDelegate = context.coordinator
         wv.uiDelegate = context.coordinator
         wv.allowsBackForwardNavigationGestures = true
+        wv.allowsLinkPreview = false
         wv.scrollView.contentInsetAdjustmentBehavior = .automatic
         // Force mobile Safari UA so X serves TopNavBar layout (not desktop chrome).
         wv.customUserAgent = Self.mobileSafariUserAgent
@@ -1055,6 +1056,19 @@ private struct XWebViewRepresentable: UIViewRepresentable {
         wv.addGestureRecognizer(rightEdgeBack)
         context.coordinator.rightEdgeBackGesture = rightEdgeBack
 
+        // Native 750ms long-press recognizer survives iOS WKContentView's ~500ms
+        // touch/pointer cancellation so tweet fact-checking triggers reliably.
+        let factCheckLongPress = UILongPressGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(XWebViewCoordinator.handleFactCheckLongPress(_:))
+        )
+        factCheckLongPress.minimumPressDuration = 0.75
+        factCheckLongPress.allowableMovement = 12
+        factCheckLongPress.cancelsTouchesInView = false
+        factCheckLongPress.delegate = context.coordinator
+        wv.addGestureRecognizer(factCheckLongPress)
+        context.coordinator.factCheckLongPressGesture = factCheckLongPress
+
         context.coordinator.observe(wv)
         context.coordinator.liveSettings = settings
         context.coordinator.liveFontScale = fontScale
@@ -1062,6 +1076,7 @@ private struct XWebViewRepresentable: UIViewRepresentable {
         context.coordinator.onInteract = onInteract
         context.coordinator.onWelcomeRetry = onWelcomeRetry
         context.coordinator.onCleanBoot = onCleanBoot
+        context.coordinator.onFactCheck = onFactCheck
         context.coordinator.onQualityStatus = onQualityStatus
         context.coordinator.onRightEdgeSwipeChange = onRightEdgeSwipeChange
 
@@ -1079,6 +1094,7 @@ private struct XWebViewRepresentable: UIViewRepresentable {
         context.coordinator.onInteract = onInteract
         context.coordinator.onWelcomeRetry = onWelcomeRetry
         context.coordinator.onCleanBoot = onCleanBoot
+        context.coordinator.onFactCheck = onFactCheck
         context.coordinator.onQualityStatus = onQualityStatus
         context.coordinator.onRightEdgeSwipeChange = onRightEdgeSwipeChange
         // Settings / font scale are applied via onChange in XWebFeedView — avoid
@@ -1115,6 +1131,7 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
     var onRightEdgeSwipeChange: (CGFloat, Bool) -> Void
 
     weak var rightEdgeBackGesture: UIScreenEdgePanGestureRecognizer?
+    weak var factCheckLongPressGesture: UILongPressGestureRecognizer?
     private var rightEdgeDidTriggerHaptic = false
     private let rightEdgeFeedback = UIImpactFeedbackGenerator(style: .light)
 
@@ -1449,19 +1466,55 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
         }
     }
 
+    @objc func handleFactCheckLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began,
+              let webView = gesture.view as? WKWebView else { return }
+        let loc = gesture.location(in: webView)
+        let zoom = max(webView.scrollView.zoomScale, 0.01)
+        let x = Double(loc.x / zoom)
+        let y = Double(loc.y / zoom)
+        let js = String(
+            format: "window.__ROBIN_NATIVE_LONG_PRESS__ && window.__ROBIN_NATIVE_LONG_PRESS__(%.2f, %.2f);",
+            locale: Locale(identifier: "en_US_POSIX"),
+            x,
+            y
+        )
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard gestureRecognizer === rightEdgeBackGesture,
-              let webView = gestureRecognizer.view as? WKWebView else {
+        if gestureRecognizer === rightEdgeBackGesture {
+            guard let webView = gestureRecognizer.view as? WKWebView else { return true }
+            return canGoBackSafely(webView)
+        }
+        if gestureRecognizer === factCheckLongPressGesture {
+            guard let webView = gestureRecognizer.view as? WKWebView else { return false }
+            guard !showBootCover else { return false }
+            guard !webView.scrollView.isDragging, !webView.scrollView.isDecelerating else {
+                return false
+            }
+            guard let url = webView.url, isXSiteURL(url), !isAuthFlow(url) else {
+                return false
+            }
             return true
         }
-        return canGoBackSafely(webView)
+        return true
     }
 
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
-        false
+        if gestureRecognizer === factCheckLongPressGesture {
+            if otherGestureRecognizer === rightEdgeBackGesture { return false }
+            if otherGestureRecognizer is UIPanGestureRecognizer || otherGestureRecognizer is UIPinchGestureRecognizer {
+                return false
+            }
+            // Allow simultaneous recognition with WKContentView's internal touch/highlight/text
+            // recognizers so WebKit does not fail this recognizer before 750ms.
+            return true
+        }
+        return false
     }
 
     func gestureRecognizer(
