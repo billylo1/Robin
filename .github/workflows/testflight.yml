@@ -21,6 +21,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 concurrency:
   group: ios-testflight
@@ -38,30 +39,161 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Verify required secrets
+      - name: Authenticate to Google Cloud (OIDC)
+        id: gcp_auth
+        if: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.GCP_SERVICE_ACCOUNT != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
+
+      - name: Fetch release secrets from GCP Secret Manager
+        if: ${{ steps.gcp_auth.outputs.access_token != '' }}
         env:
-          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          APP_STORE_CONNECT_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_KEY_BASE64 }}
-          IOS_DISTRIBUTION_CERT_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERT_P12_BASE64 }}
-          IOS_DISTRIBUTION_CERT_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERT_PASSWORD }}
-          IOS_GOOGLE_SERVICE_INFO_PLIST_BASE64: ${{ secrets.IOS_GOOGLE_SERVICE_INFO_PLIST_BASE64 }}
+          GCP_ACCESS_TOKEN: ${{ steps.gcp_auth.outputs.access_token }}
+          GCP_SECRET_PROJECT_ID: ${{ vars.GCP_SECRET_PROJECT_ID }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          APP_SLUG: ${{ vars.IOS_APP_SECRET_PREFIX || 'robin' }}
         run: |
+          set -euo pipefail
+
+          PROJECT_ID="$GCP_SECRET_PROJECT_ID"
+          if [ -z "$PROJECT_ID" ]; then
+            # Derive project ID from <sa>@<project-id>.iam.gserviceaccount.com
+            PROJECT_ID="$(echo "$GCP_SERVICE_ACCOUNT" | sed -n 's/^[^@]*@\([^.]*\)\.iam\.gserviceaccount\.com$/\1/p')"
+          fi
+          if [ -z "$PROJECT_ID" ]; then
+            echo "::error::Set vars.GCP_SECRET_PROJECT_ID or use a standard GCP service account email."
+            exit 1
+          fi
+
+          fetch_secret_b64() {
+            local name="$1"
+            local required="${2:-true}"
+            local resp http_code body
+            resp="$(curl -sS -w "\n%{http_code}" \
+              -H "Authorization: Bearer $GCP_ACCESS_TOKEN" \
+              "https://secretmanager.googleapis.com/v1/projects/${PROJECT_ID}/secrets/${name}/versions/latest:access")"
+            http_code="$(printf '%s' "$resp" | tail -n1)"
+            body="$(printf '%s' "$resp" | sed '$d')"
+            if [ "$http_code" = "200" ]; then
+              printf '%s' "$body" | jq -r '.payload.data'
+              return 0
+            fi
+            if [ "$required" != "true" ] && { [ "$http_code" = "404" ] || [ "$http_code" = "403" ]; }; then
+              return 0
+            fi
+            echo "::error::Failed to read GCP secret '${name}' in project '${PROJECT_ID}' (HTTP ${http_code})" >&2
+            return 1
+          }
+
+          # Shared Apple secrets (configured once across all iOS repos)
+          asc_key_id="$(fetch_secret_b64 "ios-asc-key-id" true | base64 --decode | tr -d '\r\n')"
+          asc_issuer_id="$(fetch_secret_b64 "ios-asc-issuer-id" true | base64 --decode | tr -d '\r\n')"
+          asc_key_b64="$(fetch_secret_b64 "ios-asc-key-p8" true | tr -d '\r\n')"
+          cert_p12_b64="$(fetch_secret_b64 "ios-dist-cert-p12" true | tr -d '\r\n')"
+          cert_password="$(fetch_secret_b64 "ios-dist-cert-password" true | base64 --decode | tr -d '\r\n')"
+
+          echo "::add-mask::$asc_key_id"
+          echo "::add-mask::$asc_issuer_id"
+          echo "::add-mask::$asc_key_b64"
+          echo "::add-mask::$cert_password"
+
+          {
+            echo "APP_STORE_CONNECT_KEY_ID=$asc_key_id"
+            echo "APP_STORE_CONNECT_ISSUER_ID=$asc_issuer_id"
+            echo "APP_STORE_CONNECT_KEY_CONTENT=$asc_key_b64"
+            echo "APP_STORE_CONNECT_KEY_IS_BASE64=true"
+            echo "IOS_DISTRIBUTION_CERT_PASSWORD=$cert_password"
+          } >> "$GITHUB_ENV"
+
+          printf '%s' "$cert_p12_b64" | base64 --decode > "$RUNNER_TEMP/dist-cert.p12"
+
+          # Per-app Firebase plist & optional Config.xcconfig
+          plist_b64="$(fetch_secret_b64 "${APP_SLUG}-ios-google-service-info-plist" true | tr -d '\r\n')"
+          printf '%s' "$plist_b64" | base64 --decode > ios/Robin/GoogleService-Info.plist
+
+          xcconfig_b64="$(fetch_secret_b64 "${APP_SLUG}-ios-config-xcconfig" false | tr -d '\r\n')"
+          if [ -n "$xcconfig_b64" ]; then
+            printf '%s' "$xcconfig_b64" | base64 --decode > ios/Config.xcconfig
+          fi
+
+          # Optional shared Sentry dSYM token
+          sentry_token_b64="$(fetch_secret_b64 "sentry-auth-token" false | tr -d '\r\n')"
+          if [ -n "$sentry_token_b64" ]; then
+            sentry_token="$(printf '%s' "$sentry_token_b64" | base64 --decode | tr -d '\r\n')"
+            echo "::add-mask::$sentry_token"
+            echo "SENTRY_AUTH_TOKEN=$sentry_token" >> "$GITHUB_ENV"
+          fi
+
+      - name: Fallback to GitHub repository secrets (when GCP OIDC is not configured)
+        if: ${{ steps.gcp_auth.outputs.access_token == '' }}
+        env:
+          GH_ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          GH_ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          GH_ASC_KEY_B64: ${{ secrets.APP_STORE_CONNECT_KEY_BASE64 }}
+          GH_CERT_P12_B64: ${{ secrets.IOS_DISTRIBUTION_CERT_P12_BASE64 }}
+          GH_CERT_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERT_PASSWORD }}
+          GH_PLIST_B64: ${{ secrets.IOS_GOOGLE_SERVICE_INFO_PLIST_BASE64 }}
+          GH_XCCONFIG_B64: ${{ secrets.IOS_CONFIG_XCCONFIG_BASE64 }}
+          GH_SENTRY_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+
           missing=()
           for var in \
-            APP_STORE_CONNECT_KEY_ID \
-            APP_STORE_CONNECT_ISSUER_ID \
-            APP_STORE_CONNECT_KEY_BASE64 \
-            IOS_DISTRIBUTION_CERT_P12_BASE64 \
-            IOS_DISTRIBUTION_CERT_PASSWORD \
-            IOS_GOOGLE_SERVICE_INFO_PLIST_BASE64; do
+            GH_ASC_KEY_ID \
+            GH_ASC_ISSUER_ID \
+            GH_ASC_KEY_B64 \
+            GH_CERT_P12_B64 \
+            GH_CERT_PASSWORD \
+            GH_PLIST_B64; do
             if [ -z "${!var}" ]; then
               missing+=("$var")
             fi
           done
           if [ "${#missing[@]}" -gt 0 ]; then
-            echo "::error::Missing required repository secrets: ${missing[*]}"
+            echo "::error::Configure either GCP OIDC repo variables (GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_SERVICE_ACCOUNT — run scripts/setup-gcp-ios-ci-secrets.sh) or GitHub repository secrets."
             exit 1
+          fi
+
+          {
+            echo "APP_STORE_CONNECT_KEY_ID=$GH_ASC_KEY_ID"
+            echo "APP_STORE_CONNECT_ISSUER_ID=$GH_ASC_ISSUER_ID"
+            echo "APP_STORE_CONNECT_KEY_CONTENT=$GH_ASC_KEY_B64"
+            echo "APP_STORE_CONNECT_KEY_IS_BASE64=true"
+            echo "IOS_DISTRIBUTION_CERT_PASSWORD=$GH_CERT_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+          if [ -n "$GH_SENTRY_TOKEN" ]; then
+            echo "SENTRY_AUTH_TOKEN=$GH_SENTRY_TOKEN" >> "$GITHUB_ENV"
+          fi
+
+          printf '%s' "$GH_CERT_P12_B64" | base64 --decode > "$RUNNER_TEMP/dist-cert.p12"
+          printf '%s' "$GH_PLIST_B64" | base64 --decode > ios/Robin/GoogleService-Info.plist
+          if [ -n "$GH_XCCONFIG_B64" ]; then
+            printf '%s' "$GH_XCCONFIG_B64" | base64 --decode > ios/Config.xcconfig
+          fi
+
+      - name: Ensure ios/Config.xcconfig exists
+        env:
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          APTABASE_APP_KEY: ${{ secrets.APTABASE_APP_KEY }}
+          APTABASE_HOST: ${{ secrets.APTABASE_HOST }}
+        run: |
+          if [ ! -f ios/Config.xcconfig ]; then
+            # Escape // in URLs for xcconfig comment syntax
+            esc_sentry="${SENTRY_DSN//\/\//\/\$()\/}"
+            esc_aptabase_host="${APTABASE_HOST//\/\//\/\$()\/}"
+            cat > ios/Config.xcconfig <<EOF
+          SENTRY_DSN = ${esc_sentry}
+          APTABASE_APP_KEY = ${APTABASE_APP_KEY}
+          APTABASE_HOST = ${esc_aptabase_host}
+          APP_CHECK_DEBUG_TOKEN =
+          SHOW_DEBUG_SETTINGS = NO
+          EOF
           fi
 
       - name: Verify x-filter parity and regression tests
@@ -102,23 +234,17 @@ jobs:
             spm-${{ runner.os }}-
 
       - name: Import Apple Distribution certificate
-        env:
-          CERT_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERT_P12_BASE64 }}
-          CERT_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERT_PASSWORD }}
         run: |
           KEYCHAIN_PATH="$RUNNER_TEMP/robin-signing.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
           echo "::add-mask::$KEYCHAIN_PASSWORD"
           echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
 
-          CERT_PATH="$RUNNER_TEMP/dist-cert.p12"
-          echo -n "$CERT_P12_BASE64" | base64 --decode > "$CERT_PATH"
-
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 3600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security import "$CERT_PATH" \
-            -P "$CERT_PASSWORD" \
+          security import "$RUNNER_TEMP/dist-cert.p12" \
+            -P "$IOS_DISTRIBUTION_CERT_PASSWORD" \
             -A -t cert -f pkcs12 \
             -k "$KEYCHAIN_PATH"
           security set-key-partition-list \
@@ -128,43 +254,13 @@ jobs:
           security default-keychain -d user -s "$KEYCHAIN_PATH"
 
           security find-identity -v -p codesigning "$KEYCHAIN_PATH"
-          rm -f "$CERT_PATH"
-
-      - name: Provision Firebase and Xcode config files
-        env:
-          GOOGLE_SERVICE_INFO_PLIST_BASE64: ${{ secrets.IOS_GOOGLE_SERVICE_INFO_PLIST_BASE64 }}
-          IOS_CONFIG_XCCONFIG_BASE64: ${{ secrets.IOS_CONFIG_XCCONFIG_BASE64 }}
-          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
-          APTABASE_APP_KEY: ${{ secrets.APTABASE_APP_KEY }}
-          APTABASE_HOST: ${{ secrets.APTABASE_HOST }}
-        run: |
-          echo -n "$GOOGLE_SERVICE_INFO_PLIST_BASE64" | base64 --decode > ios/Robin/GoogleService-Info.plist
-
-          if [ -n "$IOS_CONFIG_XCCONFIG_BASE64" ]; then
-            echo -n "$IOS_CONFIG_XCCONFIG_BASE64" | base64 --decode > ios/Config.xcconfig
-          else
-            # Escape // in URLs for xcconfig comment syntax
-            esc_sentry="${SENTRY_DSN//\/\//\/\$()\/}"
-            esc_aptabase_host="${APTABASE_HOST//\/\//\/\$()\/}"
-            cat > ios/Config.xcconfig <<EOF
-          SENTRY_DSN = ${esc_sentry}
-          APTABASE_APP_KEY = ${APTABASE_APP_KEY}
-          APTABASE_HOST = ${esc_aptabase_host}
-          APP_CHECK_DEBUG_TOKEN =
-          SHOW_DEBUG_SETTINGS = NO
-          EOF
-          fi
+          rm -f "$RUNNER_TEMP/dist-cert.p12"
 
       - name: Build and upload to TestFlight
         env:
           CI: "true"
           FASTLANE_DISABLE_COLORS: "1"
           FASTLANE_SKIP_UPDATE_CHECK: "1"
-          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          APP_STORE_CONNECT_KEY_CONTENT: ${{ secrets.APP_STORE_CONNECT_KEY_BASE64 }}
-          APP_STORE_CONNECT_KEY_IS_BASE64: "true"
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: ${{ vars.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
           INPUT_MARKETING_VERSION: ${{ inputs.marketing_version }}
