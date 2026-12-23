@@ -1,0 +1,1 @@
+Improved long-press fact-checking reliability with a native 750ms fallback when touch events are cancelled early.
