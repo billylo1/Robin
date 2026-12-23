@@ -6291,6 +6291,91 @@
     }
   }
 
+  function countDistinctStatusIds(container, maxCount) {
+    if (!container || !container.querySelectorAll) return 0;
+    var links = container.querySelectorAll('a[href*="/status/"]');
+    var seen = Object.create(null);
+    var count = 0;
+    for (var i = 0; i < links.length; i++) {
+      var href = (links[i].getAttribute && links[i].getAttribute("href")) || "";
+      var m = /\/status\/(\d+)/.exec(href);
+      if (m && !seen[m[1]]) {
+        seen[m[1]] = true;
+        count++;
+        if (count >= maxCount) return count;
+      }
+    }
+    return count;
+  }
+
+  function findTweetArticle(targetEl) {
+    if (!targetEl) return null;
+    if (targetEl.closest) {
+      var exact = targetEl.closest('article[data-testid="tweet"]');
+      if (exact) return exact;
+      var semantic = targetEl.closest('article, [role="article"]');
+      if (semantic) {
+        if (
+          semantic.querySelector &&
+          (semantic.querySelector('[data-testid="tweetText"]') ||
+            semantic.querySelector('[data-testid="User-Name"]') ||
+            semantic.querySelector('a[href*="/status/"]') ||
+            semantic.querySelector('img[src*="pbs.twimg.com/media"]'))
+        ) {
+          return semantic;
+        }
+      }
+    }
+    // Fallback for X's x-web DOM rewrite where article[data-testid="tweet"] may be absent:
+    // walk up to the largest ancestor containing a single distinct /status/<id> link.
+    var candidate = null;
+    var node = asElement(targetEl);
+    var depth = 0;
+    while (node && depth < 14) {
+      var tag = (node.tagName || "").toLowerCase();
+      if (tag === "main" || tag === "body" || tag === "html") break;
+      var distinct = countDistinctStatusIds(node, 2);
+      if (distinct > 1) break;
+      if (distinct === 1) candidate = node;
+      node = node.parentElement;
+      depth++;
+    }
+    return candidate;
+  }
+
+  var reportedLongPressMiss = false;
+  function reportLongPressMiss(reason, hit) {
+    if (reportedLongPressMiss || typeof reportToSentry !== "function") return;
+    reportedLongPressMiss = true;
+    var chain = [];
+    var cur = asElement(hit);
+    var d = 0;
+    while (cur && d < 8) {
+      var desc = (cur.tagName || "?").toLowerCase();
+      var tid = cur.getAttribute ? cur.getAttribute("data-testid") : null;
+      var role = cur.getAttribute ? cur.getAttribute("role") : null;
+      if (tid) desc += '[tid="' + tid + '"]';
+      if (role) desc += '[role="' + role + '"]';
+      chain.push(desc);
+      if (desc === "body" || desc === "main") break;
+      cur = cur.parentElement;
+      d++;
+    }
+    var articleCount = 0;
+    var statusLinkCount = 0;
+    try {
+      articleCount = document.querySelectorAll("article").length;
+      statusLinkCount = document.querySelectorAll('a[href*="/status/"]').length;
+    } catch (e) {}
+    reportToSentry("X DOM: Long-press fact-check could not match tweet", "warning", {
+      tag: "long_press_miss",
+      reason: reason,
+      hitChain: chain.join(" > "),
+      articleCount: articleCount,
+      statusLinkCount: statusLinkCount,
+    });
+  }
+
   function extractTweetData(article) {
     if (!article || !article.querySelector) return null;
     var tweetTextEl = article.querySelector('[data-testid="tweetText"]');
@@ -6305,10 +6390,29 @@
       }
     }
 
+    if (!text) {
+      // Fallback for x-web DOM without [data-testid="tweetText"]
+      var langEls = article.querySelectorAll ? article.querySelectorAll("[lang]") : [];
+      var langParts = [];
+      for (var l = 0; l < langEls.length; l++) {
+        var lt = (langEls[l].innerText || langEls[l].textContent || "").trim();
+        if (lt && langParts.indexOf(lt) === -1) langParts.push(lt);
+      }
+      if (langParts.length > 0) {
+        text = langParts.join("\n\n");
+      } else {
+        var rawFallback = (article.innerText || article.textContent || "").trim();
+        if (rawFallback) text = rawFallback.slice(0, 2000);
+      }
+    }
+
     if (!text) text = "";
 
     var images = [];
     var imgEls = article.querySelectorAll('[data-testid="tweetPhoto"] img, [data-testid="card.wrapper"] img');
+    if (!imgEls || imgEls.length === 0) {
+      imgEls = article.querySelectorAll('img[src*="pbs.twimg.com/media"]');
+    }
     for (var j = 0; j < imgEls.length; j++) {
       var imgSrc = imgEls[j].currentSrc || imgEls[j].src || imgEls[j].getAttribute("src") || "";
       if (imgSrc && imgSrc.indexOf("http") === 0 && images.indexOf(imgSrc) === -1) {
@@ -6349,7 +6453,10 @@
       return false;
     }
     var payload = extractTweetData(article);
-    if (!payload || (!payload.text && (!payload.images || payload.images.length === 0))) return false;
+    if (!payload || (!payload.text && (!payload.images || payload.images.length === 0))) {
+      reportLongPressMiss("extract_empty", article);
+      return false;
+    }
 
     lastFactCheckTriggeredAt = now;
     clearFactCheckNativeFallback();
@@ -6403,7 +6510,7 @@
       return false;
     }
 
-    var art = hit && hit.closest ? hit.closest('article[data-testid="tweet"]') : null;
+    var art = hit ? findTweetArticle(hit) : null;
     if (
       !art &&
       pendingArt &&
@@ -6413,7 +6520,10 @@
       art = pendingArt;
     }
 
-    if (!art || art.isConnected === false) return false;
+    if (!art || art.isConnected === false) {
+      reportLongPressMiss(hit ? "no_article_ancestor" : "null_hit", hit);
+      return false;
+    }
     return triggerFactCheck(art);
   };
 
@@ -6430,7 +6540,7 @@
       var isPrimary = e.isPrimary !== false;
       var isPrimaryButton = e.button === undefined || e.button === 0;
       var targetEl = asElement(e.target);
-      var art = targetEl && targetEl.closest ? targetEl.closest('article[data-testid="tweet"]') : null;
+      var art = targetEl ? findTweetArticle(targetEl) : null;
       if (art && isPrimary && isPrimaryButton && !hasModifier) {
         // Don't start the long-press fact-check timer on interactive controls
         // or video players — the play control / poster sit outside <video>.
