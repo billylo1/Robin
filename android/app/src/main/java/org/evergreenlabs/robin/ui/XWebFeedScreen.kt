@@ -348,6 +348,7 @@ private class FactCheckBridge(
                     }
                 }
                 if (text.isEmpty() && imageUrls.isEmpty()) return@post
+                Log.i(TAG, "FactCheckBridge: dispatching fact check (textLen=${text.length}, images=${imageUrls.size})")
                 onFactCheck(
                     FactCheckRequest(
                         text = text,
@@ -1604,8 +1605,69 @@ fun XWebFeedScreen(
 
                     addJavascriptInterface(ScrollBridge { onWebScroll(it) }, "RobinScroll")
                     addJavascriptInterface(InteractBridge { noteUserInteraction() }, "RobinInteract")
+                    val longPressHandler = Handler(Looper.getMainLooper())
+                    var longPressDownX = 0f
+                    var longPressDownY = 0f
+                    var longPressActive = false
+                    val longPressDensity = context.resources.displayMetrics.density.coerceAtLeast(1f)
+                    val longPressMaxMovePx = 12f * longPressDensity
+                    val longPressRunnable = Runnable {
+                        if (!longPressActive) return@Runnable
+                        longPressActive = false
+                        if (showBootCoverState.value) return@Runnable
+                        val currentUrl = url ?: return@Runnable
+                        val lowerUrl = currentUrl.lowercase(Locale.US)
+                        if (!isXHost(currentUrl) || lowerUrl.contains("/i/flow/") || lowerUrl.contains("/i/jf/")) {
+                            return@Runnable
+                        }
+                        val cssX = (longPressDownX / longPressDensity).toDouble()
+                        val cssY = (longPressDownY / longPressDensity).toDouble()
+                        val js = String.format(
+                            Locale.US,
+                            "window.__ROBIN_NATIVE_LONG_PRESS__ && window.__ROBIN_NATIVE_LONG_PRESS__(%.2f, %.2f);",
+                            cssX,
+                            cssY,
+                        )
+                        evaluateJavascript(js, null)
+                    }
+                    fun cancelNativeLongPress() {
+                        if (longPressActive) {
+                            longPressActive = false
+                            longPressHandler.removeCallbacks(longPressRunnable)
+                        }
+                    }
+                    addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+                        override fun onViewAttachedToWindow(v: android.view.View) {}
+                        override fun onViewDetachedFromWindow(v: android.view.View) {
+                            cancelNativeLongPress()
+                        }
+                    })
                     setOnTouchListener { _, event ->
-                        if (event.actionMasked == MotionEvent.ACTION_DOWN) noteUserInteraction()
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> {
+                                noteUserInteraction()
+                                cancelNativeLongPress()
+                                if (event.pointerCount == 1) {
+                                    longPressDownX = event.x
+                                    longPressDownY = event.y
+                                    longPressActive = true
+                                    longPressHandler.postDelayed(longPressRunnable, 750L)
+                                }
+                            }
+                            MotionEvent.ACTION_MOVE -> {
+                                if (longPressActive) {
+                                    if (event.pointerCount > 1 ||
+                                        kotlin.math.abs(event.x - longPressDownX) > longPressMaxMovePx ||
+                                        kotlin.math.abs(event.y - longPressDownY) > longPressMaxMovePx
+                                    ) {
+                                        cancelNativeLongPress()
+                                    }
+                                }
+                            }
+                            MotionEvent.ACTION_POINTER_DOWN,
+                            MotionEvent.ACTION_UP,
+                            MotionEvent.ACTION_CANCEL -> cancelNativeLongPress()
+                        }
                         false
                     }
                     setOnHoverListener { _, event ->
