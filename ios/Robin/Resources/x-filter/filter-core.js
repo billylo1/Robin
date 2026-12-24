@@ -3118,6 +3118,65 @@
     return outermost;
   }
 
+  var BLOCK_BREAK_TAGS = {
+    ADDRESS: 1,
+    ARTICLE: 1,
+    ASIDE: 1,
+    BLOCKQUOTE: 1,
+    BR: 1,
+    DD: 1,
+    DIV: 1,
+    DL: 1,
+    DT: 1,
+    FIGCAPTION: 1,
+    FIGURE: 1,
+    FOOTER: 1,
+    H1: 1,
+    H2: 1,
+    H3: 1,
+    H4: 1,
+    H5: 1,
+    H6: 1,
+    HEADER: 1,
+    LI: 1,
+    MAIN: 1,
+    NAV: 1,
+    OL: 1,
+    P: 1,
+    PRE: 1,
+    SECTION: 1,
+    TIME: 1,
+    TR: 1,
+    UL: 1,
+  };
+
+  // Extract cell text while inserting newlines at block/time boundaries so
+  // adjacent elements like <a><time>18h</time></a><div>anthropic’s...</div>
+  // never glue into "18hanthropic’s" (unlike raw element.textContent).
+  function collectBlockSpacedText(root) {
+    if (!root) return "";
+    var parts = [];
+    function walk(node) {
+      if (!node) return;
+      if (node.nodeType === 3) {
+        if (node.nodeValue) parts.push(node.nodeValue);
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      var tag = node.tagName || "";
+      if (tag === "SCRIPT" || tag === "STYLE") return;
+      var isBreak = !!BLOCK_BREAK_TAGS[tag];
+      if (isBreak) parts.push("\n");
+      var kids = node.childNodes;
+      if (kids && kids.length) {
+        for (var i = 0; i < kids.length; i++) walk(kids[i]);
+      }
+      if (isBreak) parts.push("\n");
+    }
+    walk(root);
+    return parts.join("");
+  }
+
   function cellKeywordBlob(cell, textNodes) {
     if (!cell || !cell.querySelectorAll) return "";
     var nodes =
@@ -3126,17 +3185,17 @@
         : cell.querySelectorAll('[data-testid="tweetText"]');
     if (!nodes || !nodes.length) {
       // x-web DOM without [data-testid="tweetText"] or media/card-only post:
-      // scan the full cell text (author, body, quote, card, repost header).
-      return cell.textContent || "";
+      // scan the full cell text with block boundaries preserved.
+      return collectBlockSpacedText(cell);
     }
     var out = "";
     for (var i = 0; i < nodes.length; i++) {
-      var t = nodes[i].textContent || "";
+      var t = collectBlockSpacedText(nodes[i]);
       if (t) out += "\n" + t;
     }
     var extra = cell.querySelectorAll(KEYWORD_EXTRA_SELECTOR);
     for (var j = 0; j < extra.length; j++) {
-      var et = extra[j].textContent || "";
+      var et = collectBlockSpacedText(extra[j]);
       if (et) out += "\n" + et;
     }
     return out;
@@ -4363,6 +4422,12 @@
           hideQualityPosts(document, false);
         }
       }, 60);
+    }
+    if (typeof requestFullPass === "function") {
+      requestFullPass();
+      setTimeout(function () {
+        if (typeof requestFullPass === "function") requestFullPass();
+      }, 250);
     }
   }
 
@@ -5725,6 +5790,24 @@
     pendingNodes.push(n);
   }
 
+  function closestTimelineCell(n) {
+    if (!n) return null;
+    if (n.nodeType === 3) n = n.parentElement;
+    if (!n || n.nodeType !== 1 || !n.closest) return null;
+    var cell =
+      n.closest('[data-testid="cellInnerDiv"]') ||
+      n.closest('[data-mt-xweb-cell="1"]') ||
+      n.closest('article, [role="article"]');
+    if (cell && cell.getAttribute && cell.getAttribute("data-testid") !== "cellInnerDiv") {
+      var parentArticle =
+        cell.parentElement &&
+        cell.parentElement.closest &&
+        cell.parentElement.closest('article, [role="article"]');
+      if (parentArticle) cell = parentArticle;
+    }
+    return cell;
+  }
+
   function queueMutationNode(n) {
     if (!n) return;
     if (n.nodeType === 3) n = n.parentElement;
@@ -5736,18 +5819,7 @@
       return;
     }
     if (n.classList && n.classList.contains("mt-repost-time")) return;
-    var cell =
-      n.closest &&
-      (n.closest('[data-testid="cellInnerDiv"]') ||
-        n.closest('[data-mt-xweb-cell="1"]') ||
-        n.closest('article, [role="article"]'));
-    if (cell && cell.getAttribute && cell.getAttribute("data-testid") !== "cellInnerDiv") {
-      var parentArticle =
-        cell.parentElement &&
-        cell.parentElement.closest &&
-        cell.parentElement.closest('article, [role="article"]');
-      if (parentArticle) cell = parentArticle;
-    }
+    var cell = closestTimelineCell(n);
     rememberPending(cell || n);
   }
 
@@ -6097,13 +6169,13 @@
   var scheduled = false;
   var observer = new MutationObserver(function (records) {
     for (var i = 0; i < records.length; i++) {
-      if (records[i].type === "attributes") {
-        var t = records[i].target;
-        var cell = t && t.closest && t.closest('[data-testid="cellInnerDiv"]');
+      var rec = records[i];
+      if (rec.type === "attributes" || rec.type === "characterData") {
+        var cell = closestTimelineCell(rec.target);
         if (cell) rememberPending(cell);
         continue;
       }
-      var added = records[i].addedNodes;
+      var added = rec.addedNodes;
       for (var j = 0; j < added.length; j++) queueMutationNode(added[j]);
     }
     schedule();
@@ -6114,6 +6186,7 @@
       observer.observe(document.documentElement || document, {
         childList: true,
         subtree: true,
+        characterData: true,
         attributes: true,
         attributeFilter: ["href"],
       });

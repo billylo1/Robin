@@ -175,6 +175,7 @@ documentElement.appendChild(head);
 documentElement.appendChild(body);
 
 const scrollListeners = [];
+const mutationCallbacks = [];
 const mockDocument = {
   documentElement,
   head,
@@ -197,6 +198,10 @@ const mockWindow = {
   },
   removeEventListener: () => {},
   MutationObserver: class {
+    constructor(cb) {
+      this._cb = cb;
+      mutationCallbacks.push(cb);
+    }
     observe() {}
     disconnect() {}
   },
@@ -432,5 +437,25 @@ const xwDivClean = makeXWebDivOnly({ id: '302', text: 'Baking bread today.' });
 mockWindow.__ROBIN_ON_SETTINGS__();
 assert(isHidden(xwDivAnthropic), 'x-web div-only tweet without <article> matching "Anthropic" must hide');
 assert(!isHidden(xwDivClean), 'x-web div-only tweet without matching keyword must stay visible');
+
+// 7. Recycled x-web <article> updated in place via characterData / href attribute mutation
+body.childNodes.length = 0;
+const xwRecycled = makeXWebArticle({
+  id: '401',
+  author: 'Chef @chef · 1h',
+  text: 'Sourdough recipe.'
+});
+mockWindow.__ROBIN_ON_SETTINGS__();
+assert(!isHidden(xwRecycled), 'Recycled x-web article should initially stay visible');
+
+// Mutate existing text node in place (React text update) without childList add
+const bodyDiv = xwRecycled.children[2];
+const textNode = bodyDiv.childNodes[0];
+textNode.parentElement = bodyDiv;
+textNode.nodeValue = 'anthropic\u2019s cryptographic dump is just';
+for (const cb of mutationCallbacks) {
+  cb([{ type: 'characterData', target: textNode, addedNodes: [] }]);
+}
+assert(isHidden(xwRecycled), 'Recycled x-web article mutated via characterData must be hidden immediately');
 
 console.log('ALL KEYWORD FILTER TESTS PASSED!');
