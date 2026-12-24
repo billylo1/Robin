@@ -1,1 +1,1 @@
-Fast credibility checks now appear inline as a compact "Fact check score" pill on the post's top line. Tap the pill to open a full detailed fact check, and the details sheet now scales to fit larger windows.
+The Settings sheet now scales dynamically to fit larger windows.

@@ -62,9 +62,10 @@ struct FactCheckSheet: View {
             }
             .background(Color(.systemBackground))
         }
-        .modifier(FactCheckSheetSizingModifier(
+        .modifier(WindowScaledSheetSizingModifier(
             containerSize: containerSize,
-            isRegularOrMac: ProcessInfo.processInfo.isiOSAppOnMac || horizontalSizeClass == .regular
+            isRegularOrMac: ProcessInfo.processInfo.isiOSAppOnMac || horizontalSizeClass == .regular,
+            compactDetents: [.medium, .large]
         ))
         .modifier(OpaqueSheetBackground())
         .task {
@@ -417,7 +418,7 @@ extension URL: @retroactive Identifiable {
     public var id: String { absoluteString }
 }
 
-private struct FactCheckSheetSizing: PresentationSizing {
+struct WindowScaledSheetSizing: PresentationSizing {
     let containerSize: CGSize
 
     func proposedSize(
@@ -432,22 +433,25 @@ private struct FactCheckSheetSizing: PresentationSizing {
     }
 }
 
-private struct FactCheckSheetSizingModifier: ViewModifier {
+struct WindowScaledSheetSizingModifier: ViewModifier {
     let containerSize: CGSize
     let isRegularOrMac: Bool
+    var compactDetents: Set<PresentationDetent>? = nil
 
     func body(content: Content) -> some View {
         if isRegularOrMac {
             if containerSize.width > 0, containerSize.height > 0 {
                 content
-                    .presentationSizing(FactCheckSheetSizing(containerSize: containerSize))
+                    .presentationSizing(WindowScaledSheetSizing(containerSize: containerSize))
             } else {
                 content
                     .presentationSizing(.page)
             }
+        } else if let compactDetents {
+            content
+                .presentationDetents(compactDetents)
         } else {
             content
-                .presentationDetents([.medium, .large])
         }
     }
 }

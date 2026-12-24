@@ -8,8 +8,10 @@ struct InfoSheet: View {
     @Environment(FilterSettingsStore.self) private var filterStore
     @Environment(FactCheckModelStore.self) private var factCheckModel
     @Environment(AppChrome.self) private var chrome
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dismiss) private var dismiss
 
+    var containerSize: CGSize = .zero
     var onSignOut: () -> Void = {}
 
     @State private var keywordDraft = ""
@@ -352,10 +354,18 @@ struct InfoSheet: View {
                 }
             }
             .sheet(item: $testFactCheckRequest) { req in
-                FactCheckSheet(request: req, initialModel: factCheckModel.selectedModel)
-                    .environment(factCheckModel)
+                FactCheckSheet(
+                    request: req,
+                    initialModel: factCheckModel.selectedModel,
+                    containerSize: containerSize
+                )
+                .environment(factCheckModel)
             }
         }
+        .modifier(WindowScaledSheetSizingModifier(
+            containerSize: containerSize,
+            isRegularOrMac: ProcessInfo.processInfo.isiOSAppOnMac || horizontalSizeClass == .regular
+        ))
     }
 
     /// Consistent row height across all settings rows.

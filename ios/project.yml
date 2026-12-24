@@ -45,8 +45,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.evergreenlabs.robin
         PRODUCT_NAME: Robin
-        MARKETING_VERSION: "0.2.57"
-        CURRENT_PROJECT_VERSION: "99"
+        MARKETING_VERSION: "0.2.58"
+        CURRENT_PROJECT_VERSION: "100"
         INFOPLIST_FILE: Robin/Info.plist
         CODE_SIGN_ENTITLEMENTS: Robin/Robin.entitlements
         GENERATE_INFOPLIST_FILE: NO

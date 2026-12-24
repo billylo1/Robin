@@ -356,14 +356,17 @@ struct XWebFeedView: View {
             get: { chrome.infoPresented },
             set: { chrome.infoPresented = $0 }
         )) {
-            InfoSheet(onSignOut: {
-                Analytics.track("sign_out")
-                cancelWarmReloadTask()
-                cancelWelcomeRetryTask()
-                welcomeAutoRetryCount = 0
-                showBootCover = true
-                XWebSession.signOut(webView: webView)
-            })
+            InfoSheet(
+                containerSize: windowSize,
+                onSignOut: {
+                    Analytics.track("sign_out")
+                    cancelWarmReloadTask()
+                    cancelWelcomeRetryTask()
+                    welcomeAutoRetryCount = 0
+                    showBootCover = true
+                    XWebSession.signOut(webView: webView)
+                }
+            )
             .environment(chrome)
             .environment(fontScale)
             .environment(feedRefresh)
