@@ -3028,12 +3028,107 @@
   var KEYWORD_EXTRA_SELECTOR =
     '[data-testid="User-Name"], [data-testid="card.wrapper"], [data-testid="socialContext"], [data-testid="twitterArticleReadView"]';
 
+  function isTimelineCell(el) {
+    if (!el || !el.getAttribute) return false;
+    return (
+      el.getAttribute("data-testid") === "cellInnerDiv" ||
+      el.getAttribute("data-mt-xweb-cell") === "1"
+    );
+  }
+
+  function looksLikeTweetContainer(el) {
+    if (!el || !el.querySelector) return false;
+    return !!(
+      el.querySelector('a[href*="/status/"]') ||
+      el.querySelector('[data-testid="tweetText"]') ||
+      el.querySelector('[data-testid="User-Name"]') ||
+      el.querySelector('[lang]') ||
+      el.querySelector('img[src*="pbs.twimg.com/media"]')
+    );
+  }
+
+  function filterOutermost(nodes) {
+    if (!nodes || nodes.length <= 1) return nodes || [];
+    var out = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      var nested = false;
+      for (var j = 0; j < nodes.length; j++) {
+        if (i === j) continue;
+        if (nodeContains(nodes[j], el)) {
+          nested = true;
+          break;
+        }
+      }
+      if (!nested) out.push(el);
+    }
+    return out;
+  }
+
+  // Returns classic [data-testid="cellInnerDiv"] nodes when present, or falls
+  // back to X's newer x-web DOM tweet containers (<article>, [role="article"],
+  // or status-link containers) when cellInnerDiv is absent.
+  function findTimelineCells(scope) {
+    if (!scope || !scope.querySelectorAll) return [];
+    if (scope.getAttribute && scope.getAttribute("data-testid") === "cellInnerDiv") {
+      return [scope];
+    }
+    var classic = scope.querySelectorAll('[data-testid="cellInnerDiv"]');
+    if (classic && classic.length > 0) return classic;
+
+    var candidates = [];
+    var seen = typeof Set === "function" ? new Set() : null;
+    function pushUnique(el) {
+      if (!el || el.nodeType !== 1) return;
+      if (seen) {
+        if (seen.has(el)) return;
+        seen.add(el);
+      } else if (candidates.indexOf(el) !== -1) {
+        return;
+      }
+      candidates.push(el);
+    }
+
+    if (
+      scope.matches &&
+      scope.matches('article, [role="article"]') &&
+      looksLikeTweetContainer(scope)
+    ) {
+      pushUnique(scope);
+    }
+    var articles = scope.querySelectorAll('article, [role="article"]');
+    for (var a = 0; a < articles.length; a++) {
+      if (looksLikeTweetContainer(articles[a])) pushUnique(articles[a]);
+    }
+
+    if (!candidates.length && typeof findTweetArticle === "function") {
+      var links = scope.querySelectorAll('a[href*="/status/"]');
+      for (var l = 0; l < links.length; l++) {
+        var container = findTweetArticle(links[l]);
+        if (container) pushUnique(container);
+      }
+    }
+
+    var outermost = filterOutermost(candidates);
+    for (var k = 0; k < outermost.length; k++) {
+      try {
+        outermost[k].setAttribute("data-mt-xweb-cell", "1");
+      } catch (e) {}
+    }
+    return outermost;
+  }
+
   function cellKeywordBlob(cell, textNodes) {
     if (!cell || !cell.querySelectorAll) return "";
     var nodes =
       textNodes && textNodes.length !== undefined
         ? textNodes
         : cell.querySelectorAll('[data-testid="tweetText"]');
+    if (!nodes || !nodes.length) {
+      // x-web DOM without [data-testid="tweetText"] or media/card-only post:
+      // scan the full cell text (author, body, quote, card, repost header).
+      return cell.textContent || "";
+    }
     var out = "";
     for (var i = 0; i < nodes.length; i++) {
       var t = nodes[i].textContent || "";
@@ -3053,7 +3148,11 @@
     var article =
       cell.matches && cell.matches('article[data-testid="tweet"]')
         ? cell
-        : cell.querySelector('article[data-testid="tweet"]');
+        : cell.querySelector('article[data-testid="tweet"]') ||
+          (cell.matches && cell.matches('article, [role="article"]')
+            ? cell
+            : cell.querySelector('article, [role="article"]')) ||
+          cell;
     if (!article) return false;
     return statusIdFromArticle(article) === focal;
   }
@@ -3090,12 +3189,7 @@
   function hideKeywordPosts(root) {
     var patterns = keywordPatternsFor(currentSettings());
     var scope = root && root.querySelectorAll ? root : document;
-    var cells;
-    if (scope.getAttribute && scope.getAttribute("data-testid") === "cellInnerDiv") {
-      cells = [scope];
-    } else {
-      cells = scope.querySelectorAll('[data-testid="cellInnerDiv"]');
-    }
+    var cells = findTimelineCells(scope);
     if (!patterns.length) {
       if (scope.getAttribute && scope.getAttribute("data-mt-keyword-hide") === "1") {
         unmarkKeywordHide(scope);
@@ -3177,6 +3271,7 @@
   function cellTweetLanguages(cell) {
     if (!cell || !cell.querySelectorAll) return [];
     var nodes = cell.querySelectorAll('[data-testid="tweetText"]');
+    if (!nodes.length) nodes = cell.querySelectorAll("[lang]");
     if (!nodes.length) return [];
     var langs = [];
     for (var i = 0; i < nodes.length; i++) {
@@ -3189,12 +3284,7 @@
   function hideLanguagePosts(root) {
     var allowedSet = allowedLanguageSetFor(currentSettings());
     var scope = root && root.querySelectorAll ? root : document;
-    var cells;
-    if (scope.getAttribute && scope.getAttribute("data-testid") === "cellInnerDiv") {
-      cells = [scope];
-    } else {
-      cells = scope.querySelectorAll('[data-testid="cellInnerDiv"]');
-    }
+    var cells = findTimelineCells(scope);
     if (!allowedSet) {
       if (scope.getAttribute && scope.getAttribute("data-mt-language-hide") === "1") {
         unmarkLanguageHide(scope);
@@ -5646,14 +5736,25 @@
       return;
     }
     if (n.classList && n.classList.contains("mt-repost-time")) return;
-    var cell = n.closest && n.closest('[data-testid="cellInnerDiv"]');
+    var cell =
+      n.closest &&
+      (n.closest('[data-testid="cellInnerDiv"]') ||
+        n.closest('[data-mt-xweb-cell="1"]') ||
+        n.closest('article, [role="article"]'));
+    if (cell && cell.getAttribute && cell.getAttribute("data-testid") !== "cellInnerDiv") {
+      var parentArticle =
+        cell.parentElement &&
+        cell.parentElement.closest &&
+        cell.parentElement.closest('article, [role="article"]');
+      if (parentArticle) cell = parentArticle;
+    }
     rememberPending(cell || n);
   }
 
   function expandWorkItem(n) {
     if (!n || !n.isConnected || !n.querySelectorAll) return [];
-    if (n.getAttribute && n.getAttribute("data-testid") === "cellInnerDiv") return [n];
-    var cells = n.querySelectorAll('[data-testid="cellInnerDiv"]');
+    if (isTimelineCell(n)) return [n];
+    var cells = findTimelineCells(n);
     if (cells.length > 0) {
       var out = [];
       for (var i = 0; i < cells.length; i++) out.push(cells[i]);
@@ -5675,11 +5776,23 @@
         : cell.querySelector
           ? cell.querySelector('article[data-testid="tweet"]')
           : null;
+    if (!articleEl) {
+      if (cell.matches && cell.matches('article, [role="article"]')) {
+        articleEl = cell;
+      } else if (cell.querySelector) {
+        articleEl = cell.querySelector('article, [role="article"]');
+      }
+      if (!articleEl && cell.getAttribute && cell.getAttribute("data-mt-xweb-cell") === "1") {
+        articleEl = cell;
+      }
+    }
     var firstTweetText =
       articleEl && articleEl.querySelector
-        ? articleEl.querySelector('[data-testid="tweetText"]')
+        ? articleEl.querySelector('[data-testid="tweetText"]') ||
+          articleEl.querySelector("[lang]")
         : cell.querySelector
-          ? cell.querySelector('[data-testid="tweetText"]')
+          ? cell.querySelector('[data-testid="tweetText"]') ||
+            cell.querySelector("[lang]")
           : null;
     var cached = {
       articleEl: articleEl,
@@ -5776,15 +5889,21 @@
         unmarkKeywordHide(cell);
       }
 
-      // Check allowed languages (tweetText only so English handles/UI labels never skew detection)
+      // Check allowed languages (tweetText only on classic DOM; [lang] fallback on x-web)
       if (allowedSet) {
-        if (!textNodes || !textNodes.length) {
+        var langNodes =
+          textNodes && textNodes.length
+            ? textNodes
+            : (articleEl || cell).querySelectorAll
+              ? (articleEl || cell).querySelectorAll("[lang]")
+              : [];
+        if (!langNodes || !langNodes.length) {
           unmarkLanguageHide(cell);
         } else {
           var hasAllowedLang = false;
           var foundAnyLang = false;
-          for (var ti = 0; ti < textNodes.length; ti++) {
-            var l = nodeDetectedLanguage(textNodes[ti]);
+          for (var ti = 0; ti < langNodes.length; ti++) {
+            var l = nodeDetectedLanguage(langNodes[ti]);
             if (l) {
               foundAnyLang = true;
               if (allowedSet[l]) {
@@ -5833,7 +5952,7 @@
         var liveHidden = document.querySelectorAll('[data-mt-live-hide="1"]');
         for (var lh = 0; lh < liveHidden.length; lh++) unmarkLiveHide(liveHidden[lh]);
       }
-      var allCells = document.querySelectorAll('[data-testid="cellInnerDiv"]');
+      var allCells = findTimelineCells(document);
       for (var ac = 0; ac < allCells.length; ac++) {
         filterCell(allCells[ac], qualityActive);
       }
@@ -5855,7 +5974,7 @@
       var limit = Math.min(work.length, DRAIN_BUDGET);
       for (var w = 0; w < limit; w++) {
         var n = work[w];
-        if (n.getAttribute && n.getAttribute("data-testid") === "cellInnerDiv") {
+        if (isTimelineCell(n)) {
           filterCell(n, qualityActive);
         } else {
           labelRepostTimes(n);
@@ -6033,7 +6152,7 @@
   function queueMountedCells() {
     var settings = currentSettings();
     var qualityActive = isQualityFeedActive(settings);
-    var cells = document.querySelectorAll('[data-testid="cellInnerDiv"]');
+    var cells = findTimelineCells(document);
     var queued = 0;
     for (var i = 0; i < cells.length; i++) {
       if (!cellNeedsReprocess(cells[i], settings, qualityActive)) continue;

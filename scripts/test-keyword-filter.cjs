@@ -360,4 +360,77 @@ mockWindow.__ROBIN_SETTINGS__ = {
 mockWindow.__ROBIN_ON_SETTINGS__();
 assert(cSpanish.cell.getAttribute('data-mt-language-hide') === '1', 'Spanish post with English author handle should still be hidden by language filter');
 
+// 5. X's x-web DOM without cellInnerDiv, tweetText, or User-Name data-testids
+// Clear classic cellInnerDiv nodes so findTimelineCells exercises the x-web fallback
+body.childNodes.length = 0;
+
+function makeXWebArticle({ id, author, text, quotedText }) {
+  const article = createMockElement('article');
+  const link = createMockElement('a', { href: `/marwanelr/status/${id}` });
+  link.appendChild(createTextNode('1h'));
+  article.appendChild(link);
+  const header = createMockElement('div');
+  header.appendChild(createTextNode(author));
+  article.appendChild(header);
+  const bodyEl = createMockElement('div');
+  bodyEl.appendChild(createTextNode(text));
+  article.appendChild(bodyEl);
+  if (quotedText) {
+    const q = createMockElement('article');
+    const qLink = createMockElement('a', { href: `/quoted/status/${id}99` });
+    q.appendChild(qLink);
+    q.appendChild(createTextNode(quotedText));
+    article.appendChild(q);
+  }
+  body.appendChild(article);
+  return article;
+}
+
+function makeXWebDivOnly({ id, text }) {
+  const wrap = createMockElement('div');
+  const link = createMockElement('a', { href: `/someone/status/${id}` });
+  link.appendChild(createTextNode('2h'));
+  wrap.appendChild(link);
+  const p = createMockElement('div');
+  p.appendChild(createTextNode(text));
+  wrap.appendChild(p);
+  body.appendChild(wrap);
+  return wrap;
+}
+
+const xwAnthropic = makeXWebArticle({
+  id: '201',
+  author: 'Marwane @marwanelr · 1h',
+  text: 'Anthropic loves doing 3 things in life: #DeClaude'
+});
+const xwQuotedAnthropic = makeXWebArticle({
+  id: '202',
+  author: 'Daniel @daniel · 5h',
+  text: 'I feel the same.',
+  quotedText: 'Anthropic just shipped a new update.'
+});
+const xwClean = makeXWebArticle({
+  id: '203',
+  author: 'Alec @AlecTPhD · 5h',
+  text: 'people are waking up. strap in.'
+});
+
+mockWindow.__ROBIN_SETTINGS__ = {
+  hideKeywords: ['trump', 'anthropic', 'claude', 'insane'],
+  allowedLanguages: []
+};
+mockWindow.__ROBIN_ON_SETTINGS__();
+
+assert(isHidden(xwAnthropic), 'x-web <article> without data-testids matching "Anthropic" must hide');
+assert(isHidden(xwQuotedAnthropic), 'x-web <article> with quoted <article> matching "Anthropic" must hide outer post');
+assert(!isHidden(xwClean), 'x-web <article> without matching keywords must stay visible');
+
+// 6. x-web DOM with NO <article> tags at all (only div + a[href*="/status/"])
+body.childNodes.length = 0;
+const xwDivAnthropic = makeXWebDivOnly({ id: '301', text: 'Anthropic loves doing 3 things in life:' });
+const xwDivClean = makeXWebDivOnly({ id: '302', text: 'Baking bread today.' });
+mockWindow.__ROBIN_ON_SETTINGS__();
+assert(isHidden(xwDivAnthropic), 'x-web div-only tweet without <article> matching "Anthropic" must hide');
+assert(!isHidden(xwDivClean), 'x-web div-only tweet without matching keyword must stay visible');
+
 console.log('ALL KEYWORD FILTER TESTS PASSED!');
