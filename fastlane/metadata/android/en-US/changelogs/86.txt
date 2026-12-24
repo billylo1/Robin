@@ -1,0 +1,1 @@
+Improved keyword and language filtering reliability across author names, cards, and updated X layouts, and fixed the Recent/Popular menu reopening when returning to Following.
