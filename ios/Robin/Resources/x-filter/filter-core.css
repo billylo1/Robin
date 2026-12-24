@@ -37,8 +37,8 @@ a[href*="quick_promote_web"],
  * data-mt-defer-feed-chrome so this chrome stays visible.
  * data-mt-reveal-feed-chrome briefly lifts the hide for “Show N posts” clicks.
  *
- * On landscape / tablet, let the timeline use the real viewport width (up to
- * a readable cap) instead of X's phone-narrow column.
+ * On landscape / tablet / desktop, let the timeline use the full viewport width
+ * instead of X's narrow centered column.
  */
 html[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-feed-chrome="1"]) [data-testid="TopNavBar"]:not(:has([data-testid="ScrollSnap-List"])):not(:has([role="tablist"])),
 html[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-feed-chrome="1"]) header[role="banner"]:not(:has([data-testid="ScrollSnap-List"])):not(:has([role="tablist"])),
@@ -75,17 +75,32 @@ html[data-mt-home="1"] [aria-label="Account menu"] {
   display: none !important;
 }
 
+html[data-mt-home="1"] main,
+html[data-mt-home="1"] main[role="main"] {
+  box-sizing: border-box !important;
+  width: 100% !important;
+  max-width: none !important;
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+@media (min-width: 768px) {
+  html[data-mt-home="1"] main,
+  html[data-mt-home="1"] main[role="main"] {
+    padding-left: clamp(16px, 2.5vw, 36px) !important;
+    padding-right: clamp(16px, 2.5vw, 36px) !important;
+  }
+}
+
 html[data-mt-home="1"] main[role="main"] {
   display: flex !important;
   visibility: visible !important;
-  width: 100% !important;
-  max-width: none !important;
-  margin: 0 !important;
-  padding: 0 !important;
   justify-content: center !important;
 }
 
-/* Desktop column row: after hiding left/right rails, center the feed. */
+/* Desktop column row: after hiding left/right rails, fill the viewport. */
 html[data-mt-home="1"] main[role="main"] > div {
   display: flex !important;
   visibility: visible !important;
@@ -93,7 +108,7 @@ html[data-mt-home="1"] main[role="main"] > div {
   max-width: none !important;
   margin: 0 !important;
   padding: 0 !important;
-  justify-content: center !important;
+  justify-content: flex-start !important;
   gap: 0 !important;
   min-height: 100vh !important;
 }
@@ -103,11 +118,11 @@ html[data-mt-home="1"] [data-testid="primaryColumn"] {
   flex-direction: column !important;
   visibility: visible !important;
   flex: 1 1 auto !important;
-  max-width: min(100%, 840px) !important;
+  max-width: none !important;
   width: 100% !important;
   min-width: 0 !important;
   min-height: 50vh !important;
-  margin: 0 auto !important;
+  margin: 0 !important;
   border: none !important;
   position: relative !important;
   left: auto !important;

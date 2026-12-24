@@ -1339,6 +1339,56 @@
     return out.replace(/\s+/g, " ").trim().slice(0, limit).toLowerCase();
   }
 
+  var expandedFeedEls = [];
+  var feedExpandedHref = "";
+
+  function saveAndSetExpandStyle(el, prop, value) {
+    if (!el || !el.style) return;
+    if (el.getAttribute && el.getAttribute("data-mt-robin-expand") !== "1") {
+      el.__mtOrigExpandStyle = {};
+      el.setAttribute("data-mt-robin-expand", "1");
+      expandedFeedEls.push(el);
+    }
+    var saved = el.__mtOrigExpandStyle;
+    if (saved && !Object.prototype.hasOwnProperty.call(saved, prop)) {
+      saved[prop] = {
+        value: el.style.getPropertyValue ? el.style.getPropertyValue(prop) : "",
+        priority: el.style.getPropertyPriority
+          ? el.style.getPropertyPriority(prop)
+          : "",
+      };
+    }
+    setImportant(el, prop, value);
+  }
+
+  function clearRobinExpands() {
+    for (var i = 0; i < expandedFeedEls.length; i++) {
+      var el = expandedFeedEls[i];
+      var saved = el && el.__mtOrigExpandStyle;
+      if (el && el.style && saved) {
+        for (var prop in saved) {
+          if (!Object.prototype.hasOwnProperty.call(saved, prop)) continue;
+          var prev = saved[prop];
+          if (prev && prev.value) {
+            el.style.setProperty(prop, prev.value, prev.priority || "");
+          } else if (el.style.removeProperty) {
+            el.style.removeProperty(prop);
+          }
+        }
+      }
+      if (el) {
+        try {
+          delete el.__mtOrigExpandStyle;
+        } catch (eDel) {
+          el.__mtOrigExpandStyle = null;
+        }
+        if (el.removeAttribute) el.removeAttribute("data-mt-robin-expand");
+      }
+    }
+    expandedFeedEls = [];
+    feedExpandedHref = "";
+  }
+
   function clearRobinHides() {
     var nodes = document.querySelectorAll("[data-mt-robin-hide]");
     for (var i = 0; i < nodes.length; i++) {
@@ -1346,6 +1396,7 @@
       el.style.removeProperty("display");
       el.removeAttribute("data-mt-robin-hide");
     }
+    clearRobinExpands();
     clearTimelineTabPad();
   }
 
@@ -3426,6 +3477,233 @@
     target.style.setProperty("padding-top", next + "px", "important");
   }
 
+  function isNonFeedSideRail(sib, nodeRect) {
+    if (!sib || sib.nodeType !== 1) return false;
+    var tag = (sib.tagName || "").toUpperCase();
+    if (
+      tag === "SCRIPT" ||
+      tag === "STYLE" ||
+      tag === "LINK" ||
+      tag === "META" ||
+      tag === "NOSCRIPT" ||
+      tag === "SVG" ||
+      tag === "DIALOG"
+    ) {
+      return false;
+    }
+    if (sib.getAttribute && sib.getAttribute("data-mt-robin-hide") === "1") {
+      return false;
+    }
+    if (
+      sib.matches &&
+      sib.matches(
+        'main, [role="dialog"], [role="menu"], [role="listbox"], [role="status"], [role="alert"], [role="tablist"], [data-testid="ScrollSnap-List"], article, [data-testid="tweet"], [data-testid="cellInnerDiv"]'
+      )
+    ) {
+      return false;
+    }
+    if (
+      sib.querySelector &&
+      sib.querySelector(
+        'main, [role="dialog"], [role="menu"], [role="listbox"], [role="status"], [role="alert"], [role="tablist"], [data-testid="ScrollSnap-List"], article, [data-testid="tweet"], [data-testid="cellInnerDiv"], a[href*="/status/"]'
+      )
+    ) {
+      return false;
+    }
+    var sibRect = sib.getBoundingClientRect ? sib.getBoundingClientRect() : null;
+    if (!sibRect || !nodeRect || sibRect.width < 40 || sibRect.width > 380 || sibRect.height < 200 || nodeRect.width <= 0) {
+      return false;
+    }
+    var isSide =
+      sibRect.right <= nodeRect.left + 8 || sibRect.left >= nodeRect.right - 8;
+    if (!isSide) return false;
+    return (
+      tag === "HEADER" ||
+      tag === "ASIDE" ||
+      tag === "NAV" ||
+      (sib.getAttribute && sib.getAttribute("data-testid") === "sidebarColumn") ||
+      !!(
+        sib.querySelector &&
+        sib.querySelector(
+          'header, aside, nav, [data-testid="sidebarColumn"], a[href="/home"], a[aria-label="X"]'
+        )
+      )
+    );
+  }
+
+  function expandFeedToFullWidth(col, deferFeedChrome) {
+    if (!isHomePath() || scrolling) return;
+    if (feedExpandedHref === location.href && !deferFeedChrome) return;
+
+    var isColumn = !!col;
+    var anchor = col;
+    var hasRealFeed = !!col;
+    if (!anchor) {
+      var firstTweet = document.querySelector(
+        'main article[data-testid="tweet"], main article, main [role="article"]'
+      );
+      if (!firstTweet) {
+        var statusLink = document.querySelector('main a[href*="/status/"]');
+        if (statusLink && typeof findTweetArticle === "function") {
+          firstTweet = findTweetArticle(statusLink);
+        }
+      }
+      if (firstTweet) {
+        anchor = firstTweet;
+        hasRealFeed = true;
+      } else {
+        anchor = document.querySelector("main header.x-page-header-surface");
+      }
+    }
+    if (!anchor) return;
+
+    var hdr = document.querySelector("main header.x-page-header-surface");
+    if (hdr) {
+      saveAndSetExpandStyle(hdr, "max-width", "none");
+      saveAndSetExpandStyle(hdr, "width", "100%");
+    }
+
+    var node = isColumn ? anchor : anchor.parentElement;
+    var depth = 0;
+    while (
+      node &&
+      node !== document.body &&
+      node !== document.documentElement &&
+      depth < 14
+    ) {
+      depth++;
+      var tag = (node.tagName || "").toUpperCase();
+      if (tag === "DIALOG" || tag === "ARTICLE") {
+        node = node.parentElement;
+        continue;
+      }
+      if (node.closest && node.closest('[role="dialog"]')) break;
+      if (
+        tag !== "MAIN" &&
+        node.closest &&
+        node.closest('article, [role="article"]')
+      ) {
+        node = node.parentElement;
+        continue;
+      }
+
+      var cs = null;
+      try {
+        cs = window.getComputedStyle(node);
+      } catch (eCs) {}
+      var pos = (cs && cs.position) || "";
+      if (pos === "fixed" || pos === "absolute") {
+        node = node.parentElement;
+        continue;
+      }
+
+      var parent = node.parentElement;
+      var nodeRect = node.getBoundingClientRect ? node.getBoundingClientRect() : null;
+      var parentRect =
+        parent && parent.getBoundingClientRect
+          ? parent.getBoundingClientRect()
+          : null;
+
+      var mw = cs && typeof cs.maxWidth === "string" ? cs.maxWidth : "";
+      var mwPx = mw && mw !== "none" && mw.indexOf("px") !== -1 ? parseFloat(mw) : NaN;
+      var hasMaxWidthCap = !isNaN(mwPx) && mwPx >= 360;
+
+      var w = cs && typeof cs.width === "string" ? cs.width : "";
+      var wPx = w && w.indexOf("px") !== -1 ? parseFloat(w) : NaN;
+      var hasNarrowFixedWidth =
+        !isNaN(wPx) &&
+        wPx >= 360 &&
+        parentRect &&
+        nodeRect &&
+        parentRect.width > nodeRect.width + 40;
+
+      if (
+        node === col ||
+        tag === "MAIN" ||
+        hasMaxWidthCap ||
+        hasNarrowFixedWidth
+      ) {
+        saveAndSetExpandStyle(node, "max-width", "none");
+        saveAndSetExpandStyle(node, "width", "100%");
+        saveAndSetExpandStyle(node, "min-width", "0");
+        saveAndSetExpandStyle(node, "margin-left", "0");
+        saveAndSetExpandStyle(node, "margin-right", "0");
+        saveAndSetExpandStyle(node, "flex", "1 1 auto");
+        if (
+          node === col ||
+          tag === "MAIN" ||
+          (cs &&
+            (parseFloat(cs.borderLeftWidth) > 0 ||
+              parseFloat(cs.borderRightWidth) > 0) &&
+            nodeRect &&
+            nodeRect.width >= 360)
+        ) {
+          saveAndSetExpandStyle(node, "border-left", "none");
+          saveAndSetExpandStyle(node, "border-right", "none");
+        }
+      }
+
+      // Collapse desktop left/right rails (e.g. X logo sidebar on x-web) and
+      // single-column CSS grid tracks so the expanded feed fills the window.
+      if (parent && parent !== document.documentElement) {
+        var pcs = null;
+        try {
+          pcs = window.getComputedStyle(parent);
+        } catch (ePcs) {}
+        var pDisplay = (pcs && pcs.display) || "";
+        var pDir = (pcs && pcs.flexDirection) || "row";
+        var isRowFlex =
+          (pDisplay === "flex" || pDisplay === "inline-flex") &&
+          pDir.indexOf("row") === 0;
+        var isGrid = pDisplay === "grid" || pDisplay === "inline-grid";
+
+        if ((isRowFlex || isGrid) && !deferFeedChrome) {
+          var sibs = parent.children || [];
+          var otherVisible = 0;
+          for (var si = 0; si < sibs.length; si++) {
+            var sib = sibs[si];
+            if (sib === node) continue;
+            if (isNonFeedSideRail(sib, nodeRect)) {
+              markRobinHide(sib);
+              continue;
+            }
+            var stag = (sib.tagName || "").toUpperCase();
+            if (
+              stag === "SCRIPT" ||
+              stag === "STYLE" ||
+              stag === "LINK" ||
+              stag === "META" ||
+              stag === "NOSCRIPT"
+            ) {
+              continue;
+            }
+            if (sib.getAttribute && sib.getAttribute("data-mt-robin-hide") === "1") {
+              continue;
+            }
+            var scs = null;
+            try {
+              scs = window.getComputedStyle(sib);
+            } catch (eScs) {}
+            if (scs && (scs.display === "none" || scs.position === "fixed" || scs.position === "absolute")) {
+              continue;
+            }
+            otherVisible++;
+          }
+          if (isGrid && otherVisible === 0 && parentRect && parentRect.width >= 500) {
+            saveAndSetExpandStyle(parent, "grid-template-columns", "minmax(0, 1fr)");
+            saveAndSetExpandStyle(node, "grid-column", "1 / -1");
+          }
+        }
+      }
+
+      node = parent;
+    }
+
+    if (hasRealFeed && !deferFeedChrome) {
+      feedExpandedHref = location.href;
+    }
+  }
+
   function hidePageHeaderFallback() {
     if (!isHomePath()) return;
 
@@ -3435,10 +3713,12 @@
     // Desktop / Mac: Following switcher + inline composer at top of feed
     var col = document.querySelector('[data-testid="primaryColumn"]');
     if (col) {
-      setImportant(col, "max-width", "min(100%, 840px)");
+      setImportant(col, "max-width", "none");
       setImportant(col, "width", "100%");
-      setImportant(col, "margin-left", "auto");
-      setImportant(col, "margin-right", "auto");
+      setImportant(col, "min-width", "0");
+      setImportant(col, "flex", "1 1 auto");
+      setImportant(col, "margin-left", "0");
+      setImportant(col, "margin-right", "0");
 
       var kids = col.children;
       for (var ci = 0; ci < Math.min(kids.length, 3); ci++) {
@@ -3454,6 +3734,8 @@
       !!currentSettings().preferLatest &&
       !window.__ROBIN_LATEST_OK__ &&
       !(bootRevealed && !findSortSheetRoot());
+
+    expandFeedToFullWidth(col, deferFeedChrome);
 
     // Steady-state scrolling used to re-run the layout walk below on every
     // mutation. Once chrome is hidden for this URL, a couple of selectors

@@ -31,6 +31,7 @@ function createMockElement(tagName, attrs = {}, opts = {}) {
   let rect = opts.rect || { top: 0, bottom: 50, left: 0, right: 390, width: 390, height: 50 };
   const computed = { position: "static", pointerEvents: "auto", display: "block", ...(opts.computed || {}) };
   const styleProps = {};
+  const stylePrios = {};
 
   const el = {
     tagName: tagName.toUpperCase(),
@@ -55,14 +56,19 @@ function createMockElement(tagName, attrs = {}, opts = {}) {
       return opts.textContent || "";
     },
     style: {
-      setProperty(prop, val) {
+      setProperty(prop, val, prio = "") {
         styleProps[prop] = String(val);
+        stylePrios[prop] = String(prio || "");
       },
       removeProperty(prop) {
         delete styleProps[prop];
+        delete stylePrios[prop];
       },
       getPropertyValue(prop) {
         return styleProps[prop] || "";
+      },
+      getPropertyPriority(prop) {
+        return stylePrios[prop] || "";
       },
       get display() {
         return styleProps.display || "";
@@ -131,6 +137,9 @@ function createMockElement(tagName, attrs = {}, opts = {}) {
         cur = cur.parentElement;
       }
       return false;
+    },
+    matches(selector) {
+      return matchesSimpleSelector(el, selector);
     },
     closest(selector) {
       let cur = el;
@@ -507,6 +516,174 @@ function runTests() {
       inlineSubmit.getAttribute("data-mt-robin-hide"),
       null,
       "Inline composer Post button must NOT be hidden"
+    );
+  }
+
+  // 6. Wide-screen full width: no 840px cap in CSS or JS
+  assert.ok(
+    !iosCss.includes("840px"),
+    "filter-core.css must not cap primaryColumn at 840px"
+  );
+  assert.ok(
+    !iosJs.includes("840px"),
+    "filter-core.js must not cap primaryColumn at 840px"
+  );
+  assert.ok(
+    iosCss.includes("max-width: none !important;"),
+    "filter-core.css must remove max-width cap"
+  );
+  assert.ok(
+    iosCss.includes("@media (min-width: 768px)") &&
+      iosCss.includes("padding-left: clamp(16px, 2.5vw, 36px) !important;") &&
+      iosCss.includes("padding-right: clamp(16px, 2.5vw, 36px) !important;"),
+    "filter-core.css must add gentle horizontal padding on wide screens"
+  );
+
+  // 7. Legacy primaryColumn expands to full width with zero horizontal margins
+  {
+    const sb = createSandbox({ hidePageHeader: false });
+    const main = createMockElement("main", { role: "main" });
+    const col = createMockElement(
+      "div",
+      { "data-testid": "primaryColumn" },
+      {
+        rect: { top: 0, bottom: 900, left: 200, right: 800, width: 600, height: 900 },
+        computed: { display: "flex", position: "relative", maxWidth: "600px", width: "600px", borderLeftWidth: "1px", borderRightWidth: "1px" },
+      }
+    );
+    main.appendChild(col);
+    sb.bodyEl.appendChild(main);
+    sb.advanceBy(6000);
+
+    assert.strictEqual(col.style.getPropertyValue("max-width"), "none", "primaryColumn max-width must be none");
+    assert.strictEqual(col.style.getPropertyValue("width"), "100%", "primaryColumn width must be 100%");
+    assert.strictEqual(col.style.getPropertyValue("margin-left"), "0", "primaryColumn margin-left must be 0");
+    assert.strictEqual(col.style.getPropertyValue("margin-right"), "0", "primaryColumn margin-right must be 0");
+    assert.strictEqual(col.style.getPropertyValue("border-left"), "none", "primaryColumn border-left must be none");
+    assert.strictEqual(col.style.getPropertyValue("border-right"), "none", "primaryColumn border-right must be none");
+  }
+
+  // 8. x-web wide-screen layout: expand max-width wrapper, hide side rails, preserve dialogs, restore on leave-home
+  {
+    const sb = createSandbox({ hidePageHeader: false });
+    const row = createMockElement(
+      "div",
+      {},
+      {
+        rect: { top: 0, bottom: 900, left: 0, right: 1200, width: 1200, height: 900 },
+        computed: { display: "flex", flexDirection: "row", position: "static" },
+      }
+    );
+    const leftRail = createMockElement(
+      "header",
+      {},
+      {
+        rect: { top: 0, bottom: 900, left: 0, right: 275, width: 275, height: 900 },
+        computed: { display: "flex", position: "sticky" },
+      }
+    );
+    leftRail.appendChild(createMockElement("a", { href: "/home" }));
+
+    const main = createMockElement(
+      "main",
+      {},
+      {
+        rect: { top: 0, bottom: 900, left: 275, right: 875, width: 600, height: 900 },
+        computed: { display: "block", position: "relative", maxWidth: "600px", width: "600px", borderLeftWidth: "1px", borderRightWidth: "1px" },
+      }
+    );
+    main.style.setProperty("max-width", "600px");
+
+    const feedWrap = createMockElement(
+      "div",
+      {},
+      {
+        rect: { top: 0, bottom: 900, left: 275, right: 875, width: 600, height: 900 },
+        computed: { display: "block", position: "relative", maxWidth: "600px", width: "600px" },
+      }
+    );
+    const art = createMockElement("article");
+    art.appendChild(createMockElement("a", { href: "/user/status/12345" }));
+    feedWrap.appendChild(art);
+    main.appendChild(feedWrap);
+
+    const rightRail = createMockElement(
+      "aside",
+      {},
+      {
+        rect: { top: 0, bottom: 900, left: 875, right: 1200, width: 325, height: 900 },
+        computed: { display: "block", position: "relative" },
+      }
+    );
+    const dialog = createMockElement(
+      "div",
+      { role: "dialog" },
+      {
+        rect: { top: 0, bottom: 900, left: 900, right: 1200, width: 300, height: 900 },
+        computed: { display: "block", position: "relative" },
+      }
+    );
+
+    row.appendChild(leftRail);
+    row.appendChild(main);
+    row.appendChild(rightRail);
+    row.appendChild(dialog);
+    sb.bodyEl.appendChild(row);
+
+    sb.advanceBy(6000);
+
+    assert.strictEqual(feedWrap.style.getPropertyValue("max-width"), "none", "x-web feed wrapper max-width must be none");
+    assert.strictEqual(feedWrap.style.getPropertyValue("width"), "100%", "x-web feed wrapper width must be 100%");
+    assert.strictEqual(main.style.getPropertyValue("max-width"), "none", "x-web main max-width must be none");
+    assert.strictEqual(main.style.getPropertyValue("width"), "100%", "x-web main width must be 100%");
+    assert.strictEqual(main.style.getPropertyValue("border-left"), "none", "x-web main border-left must be none");
+    assert.strictEqual(leftRail.getAttribute("data-mt-robin-hide"), "1", "x-web left X logo rail must be hidden");
+    assert.strictEqual(rightRail.getAttribute("data-mt-robin-hide"), "1", "x-web right aside rail must be hidden");
+    assert.strictEqual(dialog.getAttribute("data-mt-robin-hide"), null, "dialog sibling must never be hidden");
+
+    // Leave /home -> original inline max-width is restored
+    sb.sandbox.location.pathname = "/user/status/12345";
+    sb.sandbox.location.href = "https://x.com/user/status/12345";
+    sb.sandbox.__ROBIN_ON_SETTINGS__();
+    assert.strictEqual(main.style.getPropertyValue("max-width"), "600px", "leaving /home must restore original inline max-width");
+    assert.strictEqual(main.getAttribute("data-mt-robin-expand"), null, "leaving /home must clear data-mt-robin-expand");
+  }
+
+  // 9. CSS Grid layout container with single visible feed child expands grid-template-columns
+  {
+    const sb = createSandbox({ hidePageHeader: false });
+    const grid = createMockElement(
+      "div",
+      {},
+      {
+        rect: { top: 0, bottom: 900, left: 0, right: 1200, width: 1200, height: 900 },
+        computed: { display: "grid", position: "static" },
+      }
+    );
+    const main = createMockElement(
+      "main",
+      {},
+      {
+        rect: { top: 0, bottom: 900, left: 300, right: 900, width: 600, height: 900 },
+        computed: { display: "block", position: "relative", maxWidth: "600px", width: "600px" },
+      }
+    );
+    const art = createMockElement("article");
+    main.appendChild(art);
+    grid.appendChild(main);
+    sb.bodyEl.appendChild(grid);
+
+    sb.advanceBy(6000);
+
+    assert.strictEqual(
+      grid.style.getPropertyValue("grid-template-columns"),
+      "minmax(0, 1fr)",
+      "single-column grid container must expand to minmax(0, 1fr)"
+    );
+    assert.strictEqual(
+      main.style.getPropertyValue("grid-column"),
+      "1 / -1",
+      "single visible grid child must span 1 / -1 to override col-start-2"
     );
   }
 
