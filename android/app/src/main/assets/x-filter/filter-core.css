@@ -71,17 +71,24 @@ html.mt-hide-for-you[data-mt-home="1"] [data-mt-for-you-tab="1"] {
 
 html[data-mt-home="1"] nav[aria-label="Primary"],
 html[data-mt-home="1"] [data-testid="sidebarColumn"],
-html[data-mt-home="1"] [aria-label="Account menu"] {
+html[data-mt-home="1"] [aria-label="Account menu"],
+html[data-mt-status="1"] header[role="banner"]:has(nav[aria-label="Primary"]),
+html[data-mt-status="1"] nav[aria-label="Primary"],
+html[data-mt-status="1"] [data-testid="sidebarColumn"],
+html[data-mt-status="1"] [aria-label="Account menu"] {
   display: none !important;
 }
 
-html[data-mt-home="1"] {
+html[data-mt-home="1"],
+html[data-mt-status="1"] {
   --x-main-column-width: 100% !important;
   --x-timeline-max-width: 100% !important;
 }
 
 html[data-mt-home="1"] [class*="x-timeline-max-width"],
-html[data-mt-home="1"] [class*="x-main-column-width"] {
+html[data-mt-home="1"] [class*="x-main-column-width"],
+html[data-mt-status="1"] [class*="x-timeline-max-width"],
+html[data-mt-status="1"] [class*="x-main-column-width"] {
   max-width: none !important;
   width: 100% !important;
   margin-left: 0 !important;
@@ -89,7 +96,9 @@ html[data-mt-home="1"] [class*="x-main-column-width"] {
 }
 
 html[data-mt-home="1"] main,
-html[data-mt-home="1"] main[role="main"] {
+html[data-mt-home="1"] main[role="main"],
+html[data-mt-status="1"] main,
+html[data-mt-status="1"] main[role="main"] {
   box-sizing: border-box !important;
   width: 100% !important;
   max-width: none !important;
@@ -101,20 +110,24 @@ html[data-mt-home="1"] main[role="main"] {
 
 @media (min-width: 768px) {
   html[data-mt-home="1"] main,
-  html[data-mt-home="1"] main[role="main"] {
+  html[data-mt-home="1"] main[role="main"],
+  html[data-mt-status="1"] main,
+  html[data-mt-status="1"] main[role="main"] {
     padding-left: clamp(16px, 2.5vw, 36px) !important;
     padding-right: clamp(16px, 2.5vw, 36px) !important;
   }
 }
 
-html[data-mt-home="1"] main[role="main"] {
+html[data-mt-home="1"] main[role="main"],
+html[data-mt-status="1"] main[role="main"] {
   display: flex !important;
   visibility: visible !important;
   justify-content: center !important;
 }
 
 /* Desktop column row: after hiding left/right rails, fill the viewport. */
-html[data-mt-home="1"] main[role="main"] > div {
+html[data-mt-home="1"] main[role="main"] > div,
+html[data-mt-status="1"] main[role="main"] > div {
   display: flex !important;
   visibility: visible !important;
   width: 100% !important;
@@ -126,7 +139,8 @@ html[data-mt-home="1"] main[role="main"] > div {
   min-height: 100vh !important;
 }
 
-html[data-mt-home="1"] [data-testid="primaryColumn"] {
+html[data-mt-home="1"] [data-testid="primaryColumn"],
+html[data-mt-status="1"] [data-testid="primaryColumn"] {
   display: flex !important;
   flex-direction: column !important;
   visibility: visible !important;
@@ -143,7 +157,8 @@ html[data-mt-home="1"] [data-testid="primaryColumn"] {
   transform: none !important;
 }
 
-html[data-mt-home="1"] [data-testid="primaryColumn"] > div {
+html[data-mt-home="1"] [data-testid="primaryColumn"] > div,
+html[data-mt-status="1"] [data-testid="primaryColumn"] > div {
   max-width: none !important;
   width: 100% !important;
   flex: 1 1 auto !important;
@@ -151,7 +166,8 @@ html[data-mt-home="1"] [data-testid="primaryColumn"] > div {
 }
 
 /* X nests another max-width rail inside primaryColumn — stretch it too. */
-html[data-mt-home="1"] [data-testid="primaryColumn"] > div > div {
+html[data-mt-home="1"] [data-testid="primaryColumn"] > div > div,
+html[data-mt-status="1"] [data-testid="primaryColumn"] > div > div {
   max-width: none !important;
   width: 100% !important;
 }

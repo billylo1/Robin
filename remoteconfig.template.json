@@ -16,7 +16,7 @@
     },
     "x_filter_bundle": {
       "defaultValue": {
-        "value": "{\"version\":\"2026.12.24.8\",\"minAppVersion\":\"0.2.52\",\"url\":\"https://robin-evergreen.web.app/x-filter/2026.12.24.8.json\",\"sha256\":\"ac719994561056301e145945c21ca3e228394f5a889b49c99e75797d0dab302e\",\"sig\":\"MEQCIFRx+VxZrXa8yGJ9oBE4Xj92G1gmO6g1uFiUu7MwvpfGAiBdDFB1oguvw8QnXK31/hDOeSvC8jMhPEXR2ZAKOhraOA==\",\"killSwitch\":false}"
+        "value": "{\"version\":\"2026.12.24.9\",\"minAppVersion\":\"0.2.52\",\"url\":\"https://robin-evergreen.web.app/x-filter/2026.12.24.9.json\",\"sha256\":\"12c4d78f70a994ab32c581c0162815674d6d2f9ce97874ef614b9e53cceb8938\",\"sig\":\"MEQCIFAkSXph/wKCPIkSO9BNm8fwqEYwN+9rr2cOg6BQD6dFAiB+munYL5JNXNTFMO9r9iavVvtRh8bWBmR5ilr1fBRHdA==\",\"killSwitch\":false}"
       },
       "description": "Signed OTA x-filter bundle manifest JSON (version, minAppVersion, url, sha256, sig, killSwitch) served from https://robin-evergreen.web.app/x-filter/.",
       "valueType": "STRING"

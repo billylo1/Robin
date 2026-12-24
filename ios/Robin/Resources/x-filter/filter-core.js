@@ -1303,14 +1303,20 @@
     return p === "/" || p === "/home" || p.indexOf("/home") === 0;
   }
 
+  function isStatusPath() {
+    var p = location.pathname || "";
+    return /\/status\/\d+\/?$/.test(p);
+  }
+
   function isQualityFeedPath() {
     if (isHomePath()) return true;
     var p = location.pathname || "";
     return /^\/i\/(?:lists|communities|topics)(?:\/|$)/.test(p);
   }
 
-  /** Track home so leave-home can undo sticky inline display:none. */
+  /** Track home/status so route transitions undo sticky inline display:none. */
   var wasOnHome = isHomePath();
+  var wasOnStatus = isStatusPath();
 
   function markRobinHide(el) {
     if (!el) return;
@@ -3406,11 +3412,15 @@
     var root = document.documentElement;
     if (!root) return;
     var home = isHomePath();
-    // SPA leave-home: undo sticky inline hides so status / back-to-feed stay visible.
-    if (wasOnHome && !home) clearRobinHides();
+    var status = isStatusPath();
+    // SPA leave-home or leave-status: undo sticky inline hides so headers/back-to-feed stay visible.
+    if ((wasOnHome && !home) || (wasOnStatus && !status && !home)) clearRobinHides();
     wasOnHome = home;
+    wasOnStatus = status;
     if (home) root.setAttribute("data-mt-home", "1");
     else root.removeAttribute("data-mt-home");
+    if (status) root.setAttribute("data-mt-status", "1");
+    else root.removeAttribute("data-mt-status");
     root.classList.toggle("mt-hide-page-header", !!settings.hidePageHeader);
     root.classList.toggle("mt-hide-for-you", !!settings.hideForYouTab);
     root.classList.add("mt-hide-compose");
@@ -3743,7 +3753,7 @@
   }
 
   function expandFeedToFullWidth(col, deferFeedChrome) {
-    if (!isHomePath() || scrolling) return;
+    if ((!isHomePath() && !isStatusPath()) || scrolling) return;
     if (feedExpandedHref === location.href && !deferFeedChrome) return;
 
     var isColumn = !!col;
@@ -3916,7 +3926,14 @@
   }
 
   function hidePageHeaderFallback() {
-    if (!isHomePath()) return;
+    if (!isHomePath()) {
+      if (isStatusPath()) {
+        var statusSide = document.querySelector('[data-testid="sidebarColumn"]');
+        if (statusSide) markRobinHide(statusSide);
+        expandFeedToFullWidth(document.querySelector('[data-testid="primaryColumn"]'), false);
+      }
+      return;
+    }
 
     var side = document.querySelector('[data-testid="sidebarColumn"]');
     if (side) markRobinHide(side);

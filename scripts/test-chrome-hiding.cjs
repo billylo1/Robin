@@ -644,12 +644,12 @@ function runTests() {
     assert.strictEqual(rightRail.getAttribute("data-mt-robin-hide"), "1", "x-web right aside rail must be hidden");
     assert.strictEqual(dialog.getAttribute("data-mt-robin-hide"), null, "dialog sibling must never be hidden");
 
-    // Leave /home -> original inline max-width is restored
-    sb.sandbox.location.pathname = "/user/status/12345";
-    sb.sandbox.location.href = "https://x.com/user/status/12345";
+    // Leave /home to a non-feed/non-status route -> original inline max-width is restored
+    sb.sandbox.location.pathname = "/settings";
+    sb.sandbox.location.href = "https://x.com/settings";
     sb.sandbox.__ROBIN_ON_SETTINGS__();
-    assert.strictEqual(main.style.getPropertyValue("max-width"), "600px", "leaving /home must restore original inline max-width");
-    assert.strictEqual(main.getAttribute("data-mt-robin-expand"), null, "leaving /home must clear data-mt-robin-expand");
+    assert.strictEqual(main.style.getPropertyValue("max-width"), "600px", "leaving /home to /settings must restore original inline max-width");
+    assert.strictEqual(main.getAttribute("data-mt-robin-expand"), null, "leaving /home to /settings must clear data-mt-robin-expand");
   }
 
   // 9. CSS Grid layout container with single visible feed child expands grid-template-columns
@@ -688,6 +688,74 @@ function runTests() {
       "1 / -1",
       "single visible grid child must span 1 / -1 to override col-start-2"
     );
+  }
+
+  // 10. Post detail (/user/status/id) sets data-mt-status="1", hides side rails, expands main, keeps Post header
+  {
+    assert.ok(
+      iosCss.includes('html[data-mt-status="1"] [class*="x-timeline-max-width"]') &&
+        iosCss.includes('html[data-mt-status="1"] [class*="x-main-column-width"]') &&
+        iosCss.includes('html[data-mt-status="1"] header[role="banner"]:has(nav[aria-label="Primary"])'),
+      "filter-core.css must widen post detail pages and hide only the primary-nav left rail"
+    );
+
+    const sb = createSandbox({ hidePageHeader: false });
+    sb.sandbox.location.pathname = "/adiprasad27/status/1234567890";
+    sb.sandbox.location.href = "https://x.com/adiprasad27/status/1234567890";
+    const row = createMockElement(
+      "div",
+      {},
+      {
+        rect: { top: 0, bottom: 900, left: 0, right: 1200, width: 1200, height: 900 },
+        computed: { display: "flex", flexDirection: "row", position: "static" },
+      }
+    );
+    const leftRail = createMockElement(
+      "header",
+      {},
+      {
+        rect: { top: 0, bottom: 900, left: 0, right: 275, width: 275, height: 900 },
+        computed: { display: "flex", position: "sticky" },
+      }
+    );
+    leftRail.appendChild(createMockElement("a", { href: "/home" }));
+
+    const main = createMockElement(
+      "main",
+      {},
+      {
+        rect: { top: 0, bottom: 900, left: 275, right: 875, width: 600, height: 900 },
+        computed: { display: "block", position: "relative", maxWidth: "600px", width: "600px" },
+      }
+    );
+    const postHeader = createMockElement("header", { class: "x-page-header-surface" });
+    const art = createMockElement("article");
+    art.appendChild(createMockElement("a", { href: "/adiprasad27/status/1234567890" }));
+    main.appendChild(postHeader);
+    main.appendChild(art);
+
+    const rightRail = createMockElement(
+      "aside",
+      {},
+      {
+        rect: { top: 0, bottom: 900, left: 875, right: 1200, width: 325, height: 900 },
+        computed: { display: "block", position: "relative" },
+      }
+    );
+    row.appendChild(leftRail);
+    row.appendChild(main);
+    row.appendChild(rightRail);
+    sb.bodyEl.appendChild(row);
+
+    sb.advanceBy(6000);
+
+    assert.strictEqual(sb.docEl.getAttribute("data-mt-status"), "1", "status route must set data-mt-status=1");
+    assert.strictEqual(sb.docEl.getAttribute("data-mt-home"), null, "status route must not set data-mt-home");
+    assert.strictEqual(leftRail.style.getPropertyValue("display"), "none", "status route must hide left nav rail");
+    assert.strictEqual(rightRail.style.getPropertyValue("display"), "none", "status route must hide right rail");
+    assert.strictEqual(main.style.getPropertyValue("max-width"), "none", "status route main must expand max-width");
+    assert.strictEqual(main.style.getPropertyValue("width"), "100%", "status route main must expand width to 100%");
+    assert.notStrictEqual(postHeader.style.getPropertyValue("display"), "none", "status route must keep < Post header visible");
   }
 
   console.log("ALL CHROME HIDING TESTS PASSED!");
