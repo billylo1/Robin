@@ -8,21 +8,27 @@ import org.junit.Test
 class FactCheckModelCatalogTest {
 
     @Test
-    fun defaultCatalogContainsHydrogenAndNeonWithHydrogenDefault() {
+    fun defaultCatalogContainsDecision2AndHeliumWithDecision2Default() {
         val catalog = FactCheckModelCatalog.DEFAULT_CATALOG
-        assertEquals("gemini-4-hydrogen", catalog.defaultModelId)
-        assertEquals(listOf("gemini-4-hydrogen", "gemini-4-neon"), catalog.models.map { it.id })
-        assertEquals("gemini-4-hydrogen", catalog.defaultOption.id)
+        assertEquals("gemini-decision-2", catalog.defaultModelId)
+        assertEquals(listOf("gemini-decision-2", "gemini-4-helium"), catalog.models.map { it.id })
+        assertEquals("gemini-decision-2", catalog.defaultOption.id)
+        assertTrue(catalog.models[0].isDecisionModel)
+        assertFalse(catalog.models[1].isDecisionModel)
     }
 
     @Test
-    fun allowsLowCostAndFutureModels() {
+    fun allowsLowCostAndDecisionModels() {
         assertTrue(FactCheckModelCatalog.isAllowedLowCostModelId("gemini-4-hydrogen"))
         assertTrue(FactCheckModelCatalog.isAllowedLowCostModelId("gemini-4-neon"))
+        assertTrue(FactCheckModelCatalog.isAllowedLowCostModelId("gemini-4-helium"))
         assertTrue(FactCheckModelCatalog.isAllowedLowCostModelId("gemini-4.5-hydrogen"))
         assertTrue(FactCheckModelCatalog.isAllowedLowCostModelId("gemini-5-neon"))
         assertTrue(FactCheckModelCatalog.isAllowedLowCostModelId("gemini-5-flash"))
         assertTrue(FactCheckModelCatalog.isAllowedLowCostModelId("gemini-5-flash-lite"))
+        assertTrue(FactCheckModelCatalog.isDecisionModelId("gemini-decision-2"))
+        assertTrue(FactCheckModelCatalog.isAllowedFactCheckModelId("gemini-decision-2"))
+        assertFalse(FactCheckModelCatalog.isAllowedLowCostModelId("gemini-decision-2"))
     }
 
     @Test
@@ -81,8 +87,8 @@ class FactCheckModelCatalogTest {
     @Test
     fun resolveFallsBackToDefaultWhenSelectedModelRetired() {
         val catalog = FactCheckModelCatalog.DEFAULT_CATALOG
-        assertEquals("gemini-4-neon", catalog.resolve("gemini-4-neon").id)
-        assertEquals("gemini-4-hydrogen", catalog.resolve("gemini-3.8-flash").id)
-        assertEquals("gemini-4-hydrogen", catalog.resolve(null).id)
+        assertEquals("gemini-4-helium", catalog.resolve("gemini-4-helium").id)
+        assertEquals("gemini-decision-2", catalog.resolve("gemini-3.8-flash").id)
+        assertEquals("gemini-decision-2", catalog.resolve(null).id)
     }
 }

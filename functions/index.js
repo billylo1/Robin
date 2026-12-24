@@ -526,6 +526,176 @@ exports.classifyForYouFeed = onRequest(
   }
 );
 
+const FACT_CHECK_DECISION_LABELS = [
+  "Fabricated or dangerously misleading",
+  "Almost entirely false",
+  "Mostly false",
+  "Largely unreliable",
+  "Questionable; major problems",
+  "Mixed; significant unsupported claims",
+  "Somewhat credible; some unsupported claims",
+  "Generally credible",
+  "Credible",
+  "Highly credible",
+  "Exceptionally well sourced and accurate",
+];
+
+const FACT_CHECK_DECISION_PROMPTS = {
+  credibility:
+    "Rate the overall credibility of the text: factual accuracy, sourcing, balance, and absence of manipulation.",
+  sensational:
+    "Does the text use sensational, emotionally manipulative, or clickbait language?",
+  unsupported:
+    "Does the text make strong factual claims without citing evidence or sources?",
+  opinion:
+    "Is the text primarily opinion or commentary rather than reporting of facts?",
+};
+
+function buildFactCheckDecisionRequest(body, modelId) {
+  const text = clampText(body && body.text, 3200);
+  const author = clampText(body && body.author, 160);
+  const rawLinks = body && Array.isArray(body.externalLinks) ? body.externalLinks : [];
+  const links = rawLinks
+    .filter((u) => typeof u === "string" && /^https?:\/\//i.test(u.trim()))
+    .slice(0, 5)
+    .map((u) => clampText(u, 300));
+  const parts = [];
+  if (author) parts.push(`Author: ${author}`);
+  if (text) parts.push(`Post:\n${text}`);
+  if (links.length) parts.push(`Links:\n${links.join("\n")}`);
+  const input = parts.join("\n\n").slice(0, 4000);
+  return {
+    model: normalizeDecisionModelId(modelId) || DEFAULT_DECISION_MODEL,
+    input,
+    questions: {
+      credibility: {
+        type: "score",
+        instructions: FACT_CHECK_DECISION_PROMPTS.credibility,
+        criteria: FACT_CHECK_DECISION_LABELS,
+      },
+      sensational: {
+        type: "noul",
+        instructions: FACT_CHECK_DECISION_PROMPTS.sensational,
+      },
+      unsupported: {
+        type: "noul",
+        instructions: FACT_CHECK_DECISION_PROMPTS.unsupported,
+      },
+      opinion: {
+        type: "noul",
+        instructions: FACT_CHECK_DECISION_PROMPTS.opinion,
+      },
+    },
+  };
+}
+
+function clampUnitProb(val) {
+  if (typeof val !== "number" || !Number.isFinite(val)) return 0;
+  return Math.max(0, Math.min(1, val));
+}
+
+function parseFactCheckDecisionResponse(data) {
+  const a = (data && data.answers) || {};
+  const rawScore = a.credibility && typeof a.credibility.score === "number"
+    ? a.credibility.score
+    : null;
+  if (rawScore === null || !Number.isFinite(rawScore)) {
+    throw new Error("Decisions API returned no credibility score");
+  }
+  const score = Math.max(0, Math.min(10, Math.round(rawScore * 10) / 10));
+  const labelIndex = Math.max(
+    0,
+    Math.min(FACT_CHECK_DECISION_LABELS.length - 1, Math.round(score))
+  );
+  return {
+    score,
+    label: FACT_CHECK_DECISION_LABELS[labelIndex],
+    sensational: clampUnitProb(a.sensational && a.sensational.noul),
+    unsupported: clampUnitProb(a.unsupported && a.unsupported.noul),
+    opinion: clampUnitProb(a.opinion && a.opinion.noul),
+  };
+}
+
+exports.factCheckTweet = onRequest(
+  {
+    region: "us-central1",
+    memory: "256MiB",
+    timeoutSeconds: 15,
+    maxInstances: 50,
+    secrets: [geminiApiKey],
+  },
+  async (req, res) => {
+    if (req.method !== "POST") {
+      res.status(405).json({ error: "Method not allowed" });
+      return;
+    }
+
+    const appCheckToken = req.header("X-Firebase-AppCheck");
+    if (!appCheckToken) {
+      res.status(401).json({ error: "Missing App Check token" });
+      return;
+    }
+
+    try {
+      await getAppCheck().verifyToken(appCheckToken);
+    } catch (err) {
+      res.status(401).json({ error: "Invalid App Check token" });
+      return;
+    }
+
+    const rawText = clampText(req.body && req.body.text, 3200);
+    if (!rawText) {
+      res.status(400).json({ error: "Post text is required for fast check" });
+      return;
+    }
+
+    const requestedModel = req.body && req.body.model;
+    let modelId = DEFAULT_DECISION_MODEL;
+    if (typeof requestedModel === "string" && requestedModel.trim()) {
+      const normalized = normalizeDecisionModelId(requestedModel);
+      if (!normalized) {
+        res.status(400).json({ error: "Invalid decision model" });
+        return;
+      }
+      modelId = normalized;
+    }
+
+    const apiKey = geminiApiKey.value();
+    if (!apiKey) {
+      res.status(503).json({ error: "Service not configured" });
+      return;
+    }
+
+    try {
+      const payload = buildFactCheckDecisionRequest(req.body, modelId);
+      const upstream = await fetch(DECISIONS_ENDPOINT, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (!upstream.ok) {
+        const errText = await upstream.text().catch(() => "");
+        console.error(
+          `factCheckTweet Decisions API (${modelId}) error ${upstream.status}: ${errText.slice(0, 300)}`
+        );
+        res.status(502).json({ error: "Upstream decision service error" });
+        return;
+      }
+
+      const data = await upstream.json();
+      const parsed = parseFactCheckDecisionResponse(data);
+      res.status(200).json({ model: modelId, ...parsed });
+    } catch (err) {
+      console.error("factCheckTweet failed:", err && err.message ? err.message : err);
+      res.status(500).json({ error: "Fact check failed" });
+    }
+  }
+);
+
 exports._internal = {
   DEFAULT_DECISION_MODEL,
   REMOTE_CONFIG_DECISION_MODEL_KEY,
@@ -537,6 +707,10 @@ exports._internal = {
   resetDecisionModelCache,
   buildDecisionRequest,
   parseDecisionVerdicts,
+  FACT_CHECK_DECISION_LABELS,
+  FACT_CHECK_DECISION_PROMPTS,
+  buildFactCheckDecisionRequest,
+  parseFactCheckDecisionResponse,
   sanitizePost,
   sampleText,
   CATEGORY_CRITERIA,

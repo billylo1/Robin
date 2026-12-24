@@ -3,6 +3,7 @@ package org.evergreenlabs.robin.firebase
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.GenerativeBackend
@@ -12,17 +13,23 @@ import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.evergreenlabs.robin.model.FactCheckModelCatalog
 import org.evergreenlabs.robin.model.FactCheckModelOption
 import org.evergreenlabs.robin.model.FactCheckThinkingLevel
+import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.system.measureTimeMillis
 
@@ -169,7 +176,7 @@ object GenerativeAIService {
         imageUrls: List<String> = emptyList(),
         model: FactCheckModelOption = DEFAULT_MODEL,
     ): FactCheckOutcome {
-        val safeModel = if (FactCheckModelCatalog.isAllowedLowCostModelId(model.id)) {
+        val safeModel = if (FactCheckModelCatalog.isAllowedFactCheckModelId(model.id)) {
             model
         } else {
             FactCheckModelCatalog.DEFAULT_MODEL
@@ -178,6 +185,16 @@ object GenerativeAIService {
         val cleanText = text.trim()
         if (cleanText.isEmpty() && imageUrls.isEmpty()) {
             throw FactCheckException("No text or images available to fact-check.")
+        }
+
+        if (safeModel.isDecisionModel) {
+            return factCheckTweetWithDecisions(
+                cleanText = cleanText,
+                author = author,
+                tweetURL = tweetURL,
+                externalLinks = externalLinks,
+                model = safeModel,
+            )
         }
 
         val images = fetchFactCheckImages(imageUrls)
@@ -264,6 +281,166 @@ object GenerativeAIService {
             tools = toolsLabel,
             responseMode = responseMode.analyticsValue,
             modelPreference = safeModel.id,
+        )
+    }
+
+    @Serializable
+    private data class DecisionFactCheckRequest(
+        val text: String,
+        val author: String? = null,
+        val tweetURL: String? = null,
+        val externalLinks: List<String> = emptyList(),
+        val model: String,
+    )
+
+    @Serializable
+    private data class DecisionFactCheckResponse(
+        val model: String? = null,
+        val score: Double,
+        val label: String,
+        val sensational: Double,
+        val unsupported: Double,
+        val opinion: Double,
+    )
+
+    private suspend fun factCheckTweetWithDecisions(
+        cleanText: String,
+        author: String?,
+        tweetURL: String?,
+        externalLinks: List<String>,
+        model: FactCheckModelOption,
+    ): FactCheckOutcome {
+        if (cleanText.isEmpty()) {
+            throw FactCheckException(
+                "Fast check needs post text. Switch to Gemini 4 Helium in Settings to check images."
+            )
+        }
+
+        val projectId = runCatching { FirebaseApp.getInstance().options.projectId }.getOrNull()
+        if (projectId.isNullOrBlank()) {
+            throw FactCheckException("Fast check service is not configured.")
+        }
+        val endpoint = "https://us-central1-$projectId.cloudfunctions.net/factCheckTweet"
+
+        var sourceRating: SourceCredibilityRating? = null
+        for (linkStr in externalLinks) {
+            val url = runCatching { URL(linkStr) }.getOrNull() ?: continue
+            val rating = SourceCredibilityService.rating(forPageUrl = url)
+            if (rating != null) {
+                sourceRating = rating
+                break
+            }
+        }
+
+        val startedMs = System.currentTimeMillis()
+        val token = try {
+            FirebaseAppCheck.getInstance().getAppCheckToken(false).await().token
+        } catch (_: Exception) {
+            throw FactCheckException(
+                "App verification failed. Try again or switch to Gemini 4 Helium in Settings."
+            )
+        }
+
+        val bodyJson = json.encodeToString(
+            DecisionFactCheckRequest(
+                text = cleanText,
+                author = author,
+                tweetURL = tweetURL,
+                externalLinks = externalLinks,
+                model = model.id,
+            )
+        )
+
+        val (statusCode, responseBody) = withContext(Dispatchers.IO) {
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10_000
+                readTimeout = 15_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("X-Firebase-AppCheck", token)
+            }
+            try {
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                    writer.write(bodyJson)
+                    writer.flush()
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                code to text
+            } finally {
+                conn.disconnect()
+            }
+        }
+
+        if (statusCode !in 200..299) {
+            val serverError = runCatching {
+                json.decodeFromString<Map<String, String>>(responseBody)["error"]
+            }.getOrNull()
+            throw FactCheckException(
+                serverError ?: "Fast check failed (HTTP $statusCode)."
+            )
+        }
+
+        val decoded = runCatching {
+            json.decodeFromString<DecisionFactCheckResponse>(responseBody)
+        }.getOrNull() ?: throw FactCheckException("Unable to parse fast check response.")
+
+        val score = min(10, max(0, decoded.score.roundToInt()))
+        val sensationalPct = (min(1.0, max(0.0, decoded.sensational)) * 100.0).roundToInt()
+        val unsupportedPct = (min(1.0, max(0.0, decoded.unsupported)) * 100.0).roundToInt()
+        val opinionPct = (min(1.0, max(0.0, decoded.opinion)) * 100.0).roundToInt()
+
+        fun riskStatus(pct: Int): FactCheckFindingStatus = when {
+            pct >= 65 -> FactCheckFindingStatus.FALSE_MISLEADING
+            pct >= 35 -> FactCheckFindingStatus.PARTIALLY_VERIFIED
+            else -> FactCheckFindingStatus.VERIFIED
+        }
+
+        val findings = listOf(
+            FactCheckFinding(
+                claim = "Sensational or manipulative language",
+                status = riskStatus(sensationalPct),
+                note = "$sensationalPct% likelihood",
+            ),
+            FactCheckFinding(
+                claim = "Unsupported factual claims",
+                status = riskStatus(unsupportedPct),
+                note = "$unsupportedPct% likelihood",
+            ),
+            FactCheckFinding(
+                claim = "Opinion or commentary",
+                status = if (opinionPct >= 60) FactCheckFindingStatus.UNVERIFIED else FactCheckFindingStatus.VERIFIED,
+                note = "$opinionPct% likelihood",
+            ),
+        )
+
+        val formattedScore = String.format(Locale.US, "%.1f", decoded.score)
+        val justification = listOf(
+            "Fast credibility check by ${model.label} — ${decoded.label} ($formattedScore/10).",
+            "Switch to Gemini 4 Helium in Settings for web-grounded claim checks and source links.",
+        )
+
+        val parsed = FactCheckResult(
+            score = score,
+            verdict = decoded.label,
+            findings = findings,
+            justification = justification,
+            sources = emptyList(),
+            searchSuggestionsHTML = null,
+            sourceRating = sourceRating,
+            author = author,
+            tweetURL = tweetURL,
+        )
+
+        return FactCheckOutcome(
+            result = parsed,
+            durationMs = (System.currentTimeMillis() - startedMs).toInt(),
+            usedFallback = false,
+            tools = "decisions",
+            responseMode = "decisions",
+            modelPreference = model.id,
         )
     }
 

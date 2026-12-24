@@ -2655,6 +2655,46 @@ async function runTests() {
     );
   }
 
+  // Test 16: factCheckTweet Decisions API request builder and response parser
+  {
+    const fn = require(path.resolve(__dirname, "../functions/index.js"))._internal;
+    const req = fn.buildFactCheckDecisionRequest(
+      {
+        author: "The Money Guy @TheMoneyGuyX",
+        text: "Freezing Experian, Equifax, and TransUnion stops a thief from opening a credit card.",
+        externalLinks: ["https://example.com/guide", "javascript:alert(1)"],
+      },
+      "gemini-decision-2"
+    );
+    assert.strictEqual(req.model, "gemini-decision-2");
+    assert(req.input.includes("Author: The Money Guy @TheMoneyGuyX"));
+    assert(req.input.includes("https://example.com/guide"));
+    assert(!req.input.includes("javascript:"));
+    assert.strictEqual(req.questions.credibility.type, "score");
+    assert.strictEqual(req.questions.credibility.criteria.length, 11);
+    assert.strictEqual(req.questions.sensational.type, "noul");
+    assert.strictEqual(req.questions.unsupported.type, "noul");
+    assert.strictEqual(req.questions.opinion.type, "noul");
+
+    const parsed = fn.parseFactCheckDecisionResponse({
+      answers: {
+        credibility: { score: 8.37 },
+        sensational: { noul: 0.12 },
+        unsupported: { noul: 1.5 },
+        opinion: { noul: -0.2 },
+      },
+    });
+    assert.strictEqual(parsed.score, 8.4);
+    assert.strictEqual(parsed.label, "Credible");
+    assert.strictEqual(parsed.sensational, 0.12);
+    assert.strictEqual(parsed.unsupported, 1);
+    assert.strictEqual(parsed.opinion, 0);
+
+    // Invalid model falls back to default in request builder
+    const fallbackReq = fn.buildFactCheckDecisionRequest({ text: "Hi" }, "gemini-4-helium");
+    assert.strictEqual(fallbackReq.model, "gemini-decision-2");
+  }
+
   console.log("ALL FOR YOU QUALITY FILTER TESTS PASSED!");
 }
 

@@ -36,6 +36,10 @@ struct FactCheckModelOption: Identifiable, Hashable, Codable, Sendable {
     var subtitle: String?
     var thinkingLevel: FactCheckThinkingLevel
 
+    var isDecisionModel: Bool {
+        FactCheckModelCatalog.isDecisionModelId(id)
+    }
+
     init(
         id: String,
         label: String,
@@ -57,20 +61,20 @@ struct FactCheckModelCatalog: Equatable, Sendable {
 
     static let defaultModels: [FactCheckModelOption] = [
         FactCheckModelOption(
-            id: "gemini-4-hydrogen",
-            label: "Gemini 4 Hydrogen",
-            subtitle: "Fast, lowest cost",
-            thinkingLevel: .low
+            id: "gemini-decision-2",
+            label: "Gemini Decision 2",
+            subtitle: "Fast check",
+            thinkingLevel: .none
         ),
         FactCheckModelOption(
-            id: "gemini-4-neon",
-            label: "Gemini 4 Neon",
-            subtitle: "Deeper analysis",
+            id: "gemini-4-helium",
+            label: "Gemini 4 Helium",
+            subtitle: "Detailed fact check",
             thinkingLevel: .low
         ),
     ]
 
-    static let defaultModelId = "gemini-4-hydrogen"
+    static let defaultModelId = "gemini-decision-2"
     static let defaultModel: FactCheckModelOption = defaultModels[0]
     static let defaultCatalog = FactCheckModelCatalog(
         models: defaultModels,
@@ -127,6 +131,20 @@ struct FactCheckModelCatalog: Equatable, Sendable {
         return defaultOption
     }
 
+    /// Returns true for valid Gemini Decisions API model identifiers (`gemini-decision-*`).
+    static func isDecisionModelId(_ rawId: String) -> Bool {
+        let id = rawId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard id.range(of: #"^gemini-decision-[a-z0-9][a-z0-9._-]{0,47}$"#, options: .regularExpression) != nil else {
+            return false
+        }
+        return true
+    }
+
+    /// Returns true for any model allowed in the fact-check picker (Decisions API or low-cost text).
+    static func isAllowedFactCheckModelId(_ rawId: String) -> Bool {
+        isDecisionModelId(rawId) || isAllowedLowCostModelId(rawId)
+    }
+
     /// Returns true only for valid, low-cost Gemini text model identifiers.
     static func isAllowedLowCostModelId(_ rawId: String) -> Bool {
         let id = rawId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -171,7 +189,7 @@ struct FactCheckModelCatalog: Equatable, Sendable {
 
         for entry in rawModels {
             guard let rawId = entry.id?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  isAllowedLowCostModelId(rawId) else {
+                  isAllowedFactCheckModelId(rawId) else {
                 continue
             }
             let normalizedId = rawId.lowercased()

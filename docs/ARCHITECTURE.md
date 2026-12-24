@@ -1,12 +1,12 @@
 # Architecture
 
-Robin is a native **Android** and **iOS** client that loads **x.com** in a WebView and injects shared filters so the timeline stays ad-light and defaults to Following (For You is optional in Settings). Robin uses a dedicated Firebase project (`robin-evergreen`) for Firebase AI Logic (Gemini 3.8 Flash fact-checking) and a stateless App-Check-verified Cloud Function v2 (`classifyForYouFeed`) that calls the Gemini Decisions API (default `gemini-decision-2`, configurable via Firebase Remote Config `feed_quality_decision_model` or `FEED_QUALITY_DECISION_MODEL`) to filter low-quality For You posts with configurable strictness (`relaxed`, `balanced`, `strict`). There is no Firestore timeline sync or user database — X sign-in is the WebView cookie session.
+Robin is a native **Android** and **iOS** client that loads **x.com** in a WebView and injects shared filters so the timeline stays ad-light and defaults to Following (For You is optional in Settings). Robin uses a dedicated Firebase project (`robin-evergreen`) for fact-checking — supporting both fast credibility checks via the App-Check-verified `factCheckTweet` Cloud Function v2 (Gemini Decisions API, default `gemini-decision-2`) and detailed web-grounded fact checks via Firebase AI Logic (`gemini-4-helium`) — plus the stateless App-Check-verified `classifyForYouFeed` Cloud Function v2 (default `gemini-decision-2`, configurable via Firebase Remote Config `feed_quality_decision_model` or `FEED_QUALITY_DECISION_MODEL`) to filter low-quality For You posts with configurable strictness (`relaxed`, `balanced`, `strict`). There is no Firestore timeline sync or user database — X sign-in is the WebView cookie session.
 
 ## Goals
 
 - Default to the **Following** / reverse-chronological timeline; Settings can switch to algorithmic **For You**.
 - Hide promoted posts and other chrome that distracts from people you chose to follow.
-- Long-press to fact-check any tweet with generative AI (`gemini-3.8-flash`), real-time Google Search grounding, and Media Bias/Fact Check (MBFC) publisher credibility.
+- Long-press to fact-check any tweet using either **Gemini Decision 2** (fast credibility check via `factCheckTweet` Cloud Function) or **Gemini 4 Helium** (detailed Google Search–grounded fact check via Firebase AI Logic), plus Media Bias/Fact Check (MBFC) publisher credibility.
 - Keep optional analytics / crash reporting off by default for forks (empty config ⇒ disabled).
 
 ## High-level flow

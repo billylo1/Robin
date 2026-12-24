@@ -160,7 +160,11 @@ fun FactCheckSheet(
                             fontWeight = FontWeight.Medium,
                         )
                         Text(
-                            text = "Grounding with Google Search",
+                            text = if (activeModel.isDecisionModel) {
+                                stringResource(R.string.fact_check_fast_checking)
+                            } else {
+                                "Grounding with Google Search"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -198,9 +202,9 @@ fun FactCheckSheet(
                 }
                 result != null -> {
                     val res = result!!
-                    val scoreColor = when (res.score) {
-                        in 1..3 -> Color(0xFFD32F2F)
-                        in 4..6 -> Color(0xFFF57C00)
+                    val scoreColor = when {
+                        res.score <= 3 -> Color(0xFFD32F2F)
+                        res.score <= 6 -> Color(0xFFF57C00)
                         else -> Color(0xFF388E3C)
                     }
 

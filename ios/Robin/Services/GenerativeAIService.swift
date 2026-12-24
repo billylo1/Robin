@@ -1,4 +1,6 @@
 import FirebaseAILogic
+import FirebaseAppCheck
+import FirebaseCore
 import Foundation
 import UIKit
 
@@ -148,13 +150,24 @@ enum GenerativeAIService {
         model: FactCheckModelOption = defaultModel
     ) async throws -> FactCheckOutcome {
         let started = ContinuousClock.now
-        let safeModel = FactCheckModelCatalog.isAllowedLowCostModelId(model.id)
+        let safeModel = FactCheckModelCatalog.isAllowedFactCheckModelId(model.id)
             ? model
             : FactCheckModelCatalog.defaultModel
         let modelName = safeModel.id
         let cleanText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanText.isEmpty || !imageURLs.isEmpty else {
             throw FactCheckError.emptyContent
+        }
+
+        if safeModel.isDecisionModel {
+            return try await factCheckTweetWithDecisions(
+                cleanText: cleanText,
+                author: author,
+                tweetURL: tweetURL,
+                externalLinks: externalLinks,
+                model: safeModel,
+                started: started
+            )
         }
 
         let imageParts = await fetchFactCheckImages(imageURLs)
@@ -236,6 +249,157 @@ enum GenerativeAIService {
 
         throw FactCheckError.requestFailed(
             message: unwrapGenerateContentError(lastError ?? FactCheckError.emptyResponse)
+        )
+    }
+
+    private struct DecisionFactCheckRequest: Encodable {
+        var text: String
+        var author: String?
+        var tweetURL: String?
+        var externalLinks: [String]
+        var model: String
+    }
+
+    private struct DecisionFactCheckResponse: Decodable {
+        var model: String?
+        var score: Double
+        var label: String
+        var sensational: Double
+        var unsupported: Double
+        var opinion: Double
+    }
+
+    private static func factCheckTweetWithDecisions(
+        cleanText: String,
+        author: String?,
+        tweetURL: URL?,
+        externalLinks: [URL],
+        model: FactCheckModelOption,
+        started: ContinuousClock.Instant
+    ) async throws -> FactCheckOutcome {
+        guard !cleanText.isEmpty else {
+            throw FactCheckError.requestFailed(
+                message: "Fast check needs post text. Switch to Gemini 4 Helium in Settings to check images."
+            )
+        }
+
+        guard let projectID = FirebaseApp.app()?.options.projectID,
+              !projectID.isEmpty,
+              let endpoint = URL(string: "https://us-central1-\(projectID).cloudfunctions.net/factCheckTweet") else {
+            throw FactCheckError.requestFailed(message: "Fast check service is not configured.")
+        }
+
+        var sourceRating: SourceCredibilityRating? = nil
+        for link in externalLinks {
+            if let rating = await SourceCredibilityService.rating(for: link) {
+                sourceRating = rating
+                break
+            }
+        }
+
+        let token: String
+        do {
+            let appCheckToken = try await AppCheck.appCheck().token(forcingRefresh: false)
+            token = appCheckToken.token
+        } catch {
+            throw FactCheckError.requestFailed(
+                message: "App verification failed. Try again or switch to Gemini 4 Helium in Settings."
+            )
+        }
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15.0
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(token, forHTTPHeaderField: "X-Firebase-AppCheck")
+        request.httpBody = try JSONEncoder().encode(
+            DecisionFactCheckRequest(
+                text: cleanText,
+                author: author,
+                tweetURL: tweetURL?.absoluteString,
+                externalLinks: externalLinks.map(\.absoluteString),
+                model: model.id
+            )
+        )
+
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            throw FactCheckError.requestFailed(message: error.localizedDescription)
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw FactCheckError.requestFailed(message: "Invalid response from fast check service.")
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let serverMsg = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
+            throw FactCheckError.requestFailed(
+                message: serverMsg ?? "Fast check failed (HTTP \(http.statusCode))."
+            )
+        }
+
+        let decoded: DecisionFactCheckResponse
+        do {
+            decoded = try JSONDecoder().decode(DecisionFactCheckResponse.self, from: data)
+        } catch {
+            throw FactCheckError.invalidJSON
+        }
+
+        let score = min(10, max(0, Int(decoded.score.rounded())))
+        let sensationalPct = Int((min(1, max(0, decoded.sensational)) * 100).rounded())
+        let unsupportedPct = Int((min(1, max(0, decoded.unsupported)) * 100).rounded())
+        let opinionPct = Int((min(1, max(0, decoded.opinion)) * 100).rounded())
+
+        func riskStatus(_ pct: Int) -> FactCheckFindingStatus {
+            if pct >= 65 { return .falseMisleading }
+            if pct >= 35 { return .partiallyVerified }
+            return .verified
+        }
+
+        let findings: [FactCheckFinding] = [
+            FactCheckFinding(
+                claim: "Sensational or manipulative language",
+                status: riskStatus(sensationalPct),
+                note: "\(sensationalPct)% likelihood"
+            ),
+            FactCheckFinding(
+                claim: "Unsupported factual claims",
+                status: riskStatus(unsupportedPct),
+                note: "\(unsupportedPct)% likelihood"
+            ),
+            FactCheckFinding(
+                claim: "Opinion or commentary",
+                status: opinionPct >= 60 ? .unverified : .verified,
+                note: "\(opinionPct)% likelihood"
+            ),
+        ]
+
+        let justification: [String] = [
+            "Fast credibility check by \(model.label) — \(decoded.label) (\(String(format: "%.1f", decoded.score))/10).",
+            "Switch to Gemini 4 Helium in Settings for web-grounded claim checks and source links.",
+        ]
+
+        let result = FactCheckResult(
+            score: score,
+            verdict: decoded.label,
+            findings: findings,
+            justification: justification,
+            sources: [],
+            searchSuggestionsHTML: nil,
+            sourceRating: sourceRating,
+            author: author,
+            tweetURL: tweetURL
+        )
+
+        let ms = Int((ContinuousClock.now - started) / .milliseconds(1))
+        return FactCheckOutcome(
+            result: result,
+            durationMs: ms,
+            usedFallback: false,
+            tools: "decisions",
+            responseMode: "decisions",
+            modelPreference: model.id
         )
     }
 

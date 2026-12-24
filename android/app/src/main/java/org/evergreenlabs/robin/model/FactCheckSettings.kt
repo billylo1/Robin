@@ -33,7 +33,10 @@ data class FactCheckModelOption(
     val label: String,
     val subtitle: String? = null,
     val thinkingLevel: FactCheckThinkingLevel = FactCheckThinkingLevel.LOW,
-)
+) {
+    val isDecisionModel: Boolean
+        get() = FactCheckModelCatalog.isDecisionModelId(id)
+}
 
 /**
  * Curated catalog of low-cost Gemini models for fact-checking.
@@ -85,19 +88,19 @@ data class FactCheckModelCatalog(
 
     companion object {
         const val REMOTE_CONFIG_KEY = "fact_check_models"
-        const val DEFAULT_MODEL_ID = "gemini-4-hydrogen"
+        const val DEFAULT_MODEL_ID = "gemini-decision-2"
 
         val DEFAULT_MODELS: List<FactCheckModelOption> = listOf(
             FactCheckModelOption(
-                id = "gemini-4-hydrogen",
-                label = "Gemini 4 Hydrogen",
-                subtitle = "Fast, lowest cost",
-                thinkingLevel = FactCheckThinkingLevel.LOW,
+                id = "gemini-decision-2",
+                label = "Gemini Decision 2",
+                subtitle = "Fast check",
+                thinkingLevel = FactCheckThinkingLevel.NONE,
             ),
             FactCheckModelOption(
-                id = "gemini-4-neon",
-                label = "Gemini 4 Neon",
-                subtitle = "Deeper analysis",
+                id = "gemini-4-helium",
+                label = "Gemini 4 Helium",
+                subtitle = "Detailed fact check",
                 thinkingLevel = FactCheckThinkingLevel.LOW,
             ),
         )
@@ -130,6 +133,7 @@ data class FactCheckModelCatalog(
         }
 
         private val VALID_ID_REGEX = Regex("^[a-z0-9][a-z0-9._-]{0,63}$")
+        private val DECISION_MODEL_REGEX = Regex("^gemini-decision-[a-z0-9][a-z0-9._-]{0,47}$")
 
         /**
          * Substrings/tokens identifying expensive frontier tiers or non-text models
@@ -153,6 +157,14 @@ data class FactCheckModelCatalog(
             "genie",
             "decision",
         )
+
+        /** Returns true for valid Gemini Decisions API model identifiers (`gemini-decision-*`). */
+        fun isDecisionModelId(rawId: String): Boolean =
+            DECISION_MODEL_REGEX.matches(rawId.trim().lowercase())
+
+        /** Returns true for any model allowed in the fact-check picker (Decisions API or low-cost text). */
+        fun isAllowedFactCheckModelId(rawId: String): Boolean =
+            isDecisionModelId(rawId) || isAllowedLowCostModelId(rawId)
 
         /** Returns true only for valid, low-cost Gemini text model identifiers. */
         fun isAllowedLowCostModelId(rawId: String): Boolean {
@@ -180,7 +192,7 @@ data class FactCheckModelCatalog(
             val valid = mutableListOf<FactCheckModelOption>()
             for (entry in rawModels) {
                 val rawId = entry.id?.trim() ?: continue
-                if (!isAllowedLowCostModelId(rawId)) continue
+                if (!isAllowedFactCheckModelId(rawId)) continue
                 val normalizedId = rawId.lowercase()
                 if (!seen.add(normalizedId)) continue
 

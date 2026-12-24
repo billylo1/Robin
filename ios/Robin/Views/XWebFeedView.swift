@@ -145,6 +145,7 @@ struct XWebFeedView: View {
     @Environment(FilterSettingsStore.self) private var filterStore
     @Environment(FontScaleStore.self) private var fontScale
     @Environment(FeedRefreshIntervalStore.self) private var feedRefresh
+    @Environment(FactCheckModelStore.self) private var factCheckModel
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
 
@@ -355,10 +356,16 @@ struct XWebFeedView: View {
                 showBootCover = true
                 XWebSession.signOut(webView: webView)
             })
+            .environment(chrome)
+            .environment(fontScale)
+            .environment(feedRefresh)
+            .environment(filterStore)
+            .environment(factCheckModel)
             .presentationBackground(.background)
         }
         .sheet(item: $activeFactCheck) { req in
-            FactCheckSheet(request: req)
+            FactCheckSheet(request: req, initialModel: factCheckModel.selectedModel)
+                .environment(factCheckModel)
         }
         .onChange(of: filterStore.settings) { oldSettings, newSettings in
             if newSettings.forYouQualityFilter == .off {

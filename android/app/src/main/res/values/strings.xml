@@ -47,7 +47,8 @@
     <string name="filter_strictness_footer">%1$s Following and followed accounts are never hidden.</string>
     <string name="filter_quality_footer">Hides likely bots, non-human aggregators, engagement bait, AI slop, useless comments, and misleading or flawed claims on For You and category tabs. Following and followed accounts are never hidden.</string>
     <string name="fact_check_model_title">Fact Check Model</string>
-    <string name="fact_check_model_footer">Choose which low-cost Gemini model checks posts. New low-cost models appear automatically when available.</string>
+    <string name="fact_check_model_footer">Choose Gemini Decision 2 for fast credibility checks or Gemini 4 Helium for web-grounded detailed fact checking.</string>
+    <string name="fact_check_fast_checking">Running fast credibility check</string>
     <string name="fact_check_analyzing">Analyzing claims with %1$s…</string>
     <string name="filter_hide_page_header">Hide X page header</string>
     <string name="filter_force_following">Force Following tab</string>

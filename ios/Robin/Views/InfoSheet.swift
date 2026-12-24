@@ -181,7 +181,7 @@ struct InfoSheet: View {
                 } header: {
                     Text("Fact Check Model")
                 } footer: {
-                    Text("Choose which low-cost Gemini model checks posts. New low-cost models appear automatically when available.")
+                    Text("Choose Gemini Decision 2 for fast credibility checks or Gemini 4 Helium for web-grounded detailed fact checking.")
                 }
 
                 Section("Filter") {
@@ -352,7 +352,8 @@ struct InfoSheet: View {
                 }
             }
             .sheet(item: $testFactCheckRequest) { req in
-                FactCheckSheet(request: req)
+                FactCheckSheet(request: req, initialModel: factCheckModel.selectedModel)
+                    .environment(factCheckModel)
             }
         }
     }

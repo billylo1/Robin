@@ -2,9 +2,9 @@
   "parameters": {
     "fact_check_models": {
       "defaultValue": {
-        "value": "{\"defaultModelId\":\"gemini-4-hydrogen\",\"models\":[{\"id\":\"gemini-4-hydrogen\",\"label\":\"Gemini 4 Hydrogen\",\"subtitle\":\"Fast, lowest cost\",\"thinkingLevel\":\"low\"},{\"id\":\"gemini-4-neon\",\"label\":\"Gemini 4 Neon\",\"subtitle\":\"Deeper analysis\",\"thinkingLevel\":\"low\"}]}"
+        "value": "{\"defaultModelId\":\"gemini-decision-2\",\"models\":[{\"id\":\"gemini-decision-2\",\"label\":\"Gemini Decision 2\",\"subtitle\":\"Fast check\",\"thinkingLevel\":\"none\"},{\"id\":\"gemini-4-helium\",\"label\":\"Gemini 4 Helium\",\"subtitle\":\"Detailed fact check\",\"thinkingLevel\":\"low\"}]}"
       },
-      "description": "Low-cost Gemini models available for fact-checking. Clients also enforce a denylist blocking expensive tiers (e.g. carbon, argon, pro, ultra).",
+      "description": "Fact-checking models: Gemini Decision API (gemini-decision-*) for fast checks and low-cost Gemini text models for web-grounded detailed fact checking. Clients also enforce a denylist blocking expensive tiers (e.g. carbon, argon, pro, ultra).",
       "valueType": "JSON"
     },
     "feed_quality_decision_model": {

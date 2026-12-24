@@ -16,7 +16,8 @@ struct FactCheckRequest: Identifiable, Sendable {
 
 struct FactCheckSheet: View {
     let request: FactCheckRequest
-    @Environment(FactCheckModelStore.self) private var factCheckModel
+    var initialModel: FactCheckModelOption? = nil
+    @Environment(FactCheckModelStore.self) private var factCheckModel: FactCheckModelStore?
     @Environment(\.dismiss) private var dismiss
 
     @State private var isLoading = true
@@ -75,7 +76,7 @@ struct FactCheckSheet: View {
             VStack(spacing: 8) {
                 Text("Analyzing claims with \(activeModel.label)…")
                     .font(.headline)
-                Text("Grounding with Google Search")
+                Text(activeModel.isDecisionModel ? "Running fast credibility check" : "Grounding with Google Search")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -193,7 +194,7 @@ struct FactCheckSheet: View {
     }
 
     private func performFactCheck() async {
-        let model = factCheckModel.selectedModel
+        let model = initialModel ?? factCheckModel?.selectedModel ?? FactCheckModelCatalog.defaultModel
         activeModel = model
         isLoading = true
         errorMessage = nil
@@ -216,7 +217,7 @@ struct FactCheckSheet: View {
 
     private func scoreColor(_ score: Int) -> Color {
         switch score {
-        case 1...3: return .red
+        case ...3: return .red
         case 4...6: return .orange
         default: return .green
         }
