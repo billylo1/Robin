@@ -35,6 +35,9 @@
   if (window.__ROBIN_HOME_RANKED__ === undefined) {
     window.__ROBIN_HOME_RANKED__ = null;
   }
+  if (window.__ROBIN_FOLLOWING_RANKED__ === undefined) {
+    window.__ROBIN_FOLLOWING_RANKED__ = null;
+  }
   // Set when a home-timeline response arrives, not when the request is sent.
   // Tab / sort clicks before that abort the in-flight fetch and X can commit
   // the "Welcome to X!" empty state until the next full document load.
@@ -110,10 +113,14 @@
       } catch (e2) {}
     }
     window.__ROBIN_HOME_OP__ = op;
-    window.__ROBIN_HOME_RANKED__ =
+    var isRanked =
       vars && typeof vars.enableRanking === "boolean"
         ? vars.enableRanking
         : op === "HomeTimeline";
+    window.__ROBIN_HOME_RANKED__ = isRanked;
+    if (op === "HomeLatestTimeline") {
+      window.__ROBIN_FOLLOWING_RANKED__ = isRanked;
+    }
   }
 
   // Original post id -> repost time (ms). The DOM only shows the original
@@ -1961,7 +1968,11 @@
       return;
     }
 
-    var ranked = window.__ROBIN_HOME_RANKED__;
+    var ranked =
+      window.__ROBIN_FOLLOWING_RANKED__ !== null &&
+      window.__ROBIN_FOLLOWING_RANKED__ !== undefined
+        ? window.__ROBIN_FOLLOWING_RANKED__
+        : window.__ROBIN_HOME_RANKED__;
     var sheet = findSortSheetRoot();
 
     if (ranked === false) {
@@ -1979,6 +1990,18 @@
     if (sheet) {
       var recent = findChoiceRow(sheet, RECENT_NAMES);
       if (recent) {
+        var alreadyChecked =
+          recent.getAttribute("aria-checked") === "true" ||
+          recent.getAttribute("aria-selected") === "true" ||
+          !!(recent.querySelector && recent.querySelector("svg"));
+        if (alreadyChecked) {
+          window.__ROBIN_FOLLOWING_RANKED__ = false;
+          window.__ROBIN_HOME_RANKED__ = false;
+          window.__ROBIN_LATEST_OK__ = true;
+          if (window.__ROBIN_SHEET_BY_US__) dismissSortSheet(sheet);
+          window.__ROBIN_SHEET_BY_US__ = false;
+          return;
+        }
         try {
           recent.click();
         } catch (e) {}
@@ -4410,6 +4433,10 @@
     var label = tabNodeLabel(t);
     lastSelectedHomeTabLabel = label;
     var followingPicked = isFollowingLabel(label);
+    if (followingPicked && window.__ROBIN_FOLLOWING_RANKED__ === false) {
+      window.__ROBIN_HOME_RANKED__ = false;
+      window.__ROBIN_LATEST_OK__ = true;
+    }
     resetQualityFeedView();
     window.__ROBIN_QUALITY_FEED_ACTIVE__ = !followingPicked;
     if (!followingPicked) {
