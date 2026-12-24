@@ -12,12 +12,16 @@ struct FactCheckRequest: Identifiable, Sendable {
     var tweetURL: URL?
     var externalLinks: [URL]
     var imageURLs: [URL] = []
+    var requestId: String? = nil
+    var forceDetailed: Bool = false
 }
 
 struct FactCheckSheet: View {
     let request: FactCheckRequest
     var initialModel: FactCheckModelOption? = nil
+    var containerSize: CGSize = .zero
     @Environment(FactCheckModelStore.self) private var factCheckModel: FactCheckModelStore?
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dismiss) private var dismiss
 
     @State private var isLoading = true
@@ -58,7 +62,10 @@ struct FactCheckSheet: View {
             }
             .background(Color(.systemBackground))
         }
-        .presentationDetents([.medium, .large])
+        .modifier(FactCheckSheetSizingModifier(
+            containerSize: containerSize,
+            isRegularOrMac: ProcessInfo.processInfo.isiOSAppOnMac || horizontalSizeClass == .regular
+        ))
         .modifier(OpaqueSheetBackground())
         .task {
             await performFactCheck()
@@ -408,4 +415,39 @@ private struct SafariView: UIViewControllerRepresentable {
 
 extension URL: @retroactive Identifiable {
     public var id: String { absoluteString }
+}
+
+private struct FactCheckSheetSizing: PresentationSizing {
+    let containerSize: CGSize
+
+    func proposedSize(
+        for root: PresentationSizingRoot,
+        context: PresentationSizingContext
+    ) -> ProposedViewSize {
+        let maxUsableWidth = max(360, containerSize.width - 40)
+        let maxUsableHeight = max(420, containerSize.height - 48)
+        let width = min(max(containerSize.width * 0.82, 360), min(maxUsableWidth, 860))
+        let height = min(max(containerSize.height * 0.82, 420), min(maxUsableHeight, 1000))
+        return ProposedViewSize(width: width, height: height)
+    }
+}
+
+private struct FactCheckSheetSizingModifier: ViewModifier {
+    let containerSize: CGSize
+    let isRegularOrMac: Bool
+
+    func body(content: Content) -> some View {
+        if isRegularOrMac {
+            if containerSize.width > 0, containerSize.height > 0 {
+                content
+                    .presentationSizing(FactCheckSheetSizing(containerSize: containerSize))
+            } else {
+                content
+                    .presentationSizing(.page)
+            }
+        } else {
+            content
+                .presentationDetents([.medium, .large])
+        }
+    }
 }

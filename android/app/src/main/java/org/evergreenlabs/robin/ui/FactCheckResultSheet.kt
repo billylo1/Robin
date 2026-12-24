@@ -53,6 +53,7 @@ import org.evergreenlabs.robin.firebase.FactCheckFindingStatus
 import org.evergreenlabs.robin.firebase.FactCheckResult
 import org.evergreenlabs.robin.firebase.GenerativeAIService
 import org.evergreenlabs.robin.firebase.SourceCredibilityRating
+import org.evergreenlabs.robin.model.FactCheckModelOption
 
 data class FactCheckRequest(
     val text: String,
@@ -60,12 +61,15 @@ data class FactCheckRequest(
     val tweetURL: String? = null,
     val externalLinks: List<String> = emptyList(),
     val imageUrls: List<String> = emptyList(),
+    val requestId: String? = null,
+    val forceDetailed: Boolean = false,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FactCheckSheet(
     request: FactCheckRequest,
+    initialModel: FactCheckModelOption? = null,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -73,7 +77,7 @@ fun FactCheckSheet(
     val selectedModel by AppGraph.factCheckModel.selectedModel.collectAsStateWithLifecycle()
 
     var isLoading by remember { mutableStateOf(true) }
-    var activeModel by remember { mutableStateOf(selectedModel) }
+    var activeModel by remember { mutableStateOf(initialModel ?: selectedModel) }
     var result by remember { mutableStateOf<FactCheckResult?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var retryCount by remember { mutableStateOf(0) }
@@ -86,7 +90,7 @@ fun FactCheckSheet(
     }
 
     LaunchedEffect(request, retryCount) {
-        val model = selectedModel
+        val model = initialModel ?: selectedModel
         activeModel = model
         isLoading = true
         errorMessage = null

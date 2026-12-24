@@ -96,6 +96,11 @@ function matchesSimpleSelector(el, selector) {
         return false;
       }
     }
+    const classRegex = /\.([a-z0-9_-]+)/gi;
+    let cm;
+    while ((cm = classRegex.exec(part)) !== null) {
+      if (!el.classList || !el.classList.contains(cm[1])) return false;
+    }
     return true;
   });
 }
@@ -154,11 +159,51 @@ function createMockElement(tagName, attrs = {}, parent = null) {
     getBoundingClientRect() {
       return { top: 0, left: 0, right: 390, bottom: 120, width: 390, height: 120 };
     },
+    get firstChild() {
+      return this.children.length ? this.children[0] : null;
+    },
+    get nextSibling() {
+      if (!this.parentNode || !this.parentNode.children) return null;
+      const idx = this.parentNode.children.indexOf(this);
+      return idx >= 0 && idx + 1 < this.parentNode.children.length
+        ? this.parentNode.children[idx + 1]
+        : null;
+    },
+    get className() {
+      return Array.from(classSet).join(" ");
+    },
+    set className(v) {
+      classSet.clear();
+      String(v || "")
+        .split(/\s+/)
+        .filter(Boolean)
+        .forEach((c) => classSet.add(c));
+    },
     appendChild(child) {
       child.parentElement = this;
       child.parentNode = this;
       this.children.push(child);
       return child;
+    },
+    insertBefore(child, ref) {
+      child.parentElement = this;
+      child.parentNode = this;
+      const idx = this.children.indexOf(ref);
+      if (idx === -1) this.children.push(child);
+      else this.children.splice(idx, 0, child);
+      return child;
+    },
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx !== -1) this.children.splice(idx, 1);
+      child.parentElement = null;
+      child.parentNode = null;
+      return child;
+    },
+    addEventListener(type, fn) {
+      if (!this._listeners) this._listeners = {};
+      if (!this._listeners[type]) this._listeners[type] = [];
+      this._listeners[type].push(fn);
     },
     closest(selector) {
       let cur = this;
@@ -897,6 +942,216 @@ function createHarness() {
       swiftSrc.includes("window.__ROBIN_NATIVE_LONG_PRESS__"),
     "XWebFeedView.swift must configure allowsLinkPreview = false and native 750ms UILongPressGestureRecognizer bridged to __ROBIN_NATIVE_LONG_PRESS__"
   );
+}
+
+// 20. Inline fast fact-check rendering on the top header line (loading -> result -> error -> dismiss)
+{
+  const h = createHarness();
+  const { article, textEl } = createTweet({ text: "Inline test post", statusId: "998877" });
+  const headerRow = createMockElement("div", {}, article);
+  const middotGroup = createMockElement("div", {}, headerRow);
+  middotGroup.classList.add("x-middot-group");
+  const moreBtn = createMockElement("button", { "aria-label": "More" }, headerRow);
+  // Move headerRow to the top of article before textEl
+  article.children.pop();
+  article.children.unshift(headerRow);
+  const actionGroup = createMockElement("div", { role: "group" }, article);
+  h.setHitTest(textEl);
+
+  assert.strictEqual(h.window.__ROBIN_NATIVE_LONG_PRESS__(100, 100), true);
+  assert.strictEqual(h.iosCalls.length, 1);
+  const reqId = h.iosCalls[0].requestId;
+  assert(typeof reqId === "string" && reqId.startsWith("fc_"), "Expected fc_* requestId on payload");
+
+  // Unknown requestId is ignored
+  assert.strictEqual(
+    h.window.__ROBIN_SHOW_INLINE_FACT_CHECK__({ requestId: "fc_missing", state: "loading" }),
+    false
+  );
+
+  // Loading state inserts .robin-inline-fc on the top header row after .x-middot-group and before More button
+  assert.strictEqual(
+    h.window.__ROBIN_SHOW_INLINE_FACT_CHECK__({ requestId: reqId, state: "loading", label: "Checking…" }),
+    true
+  );
+  assert(headerRow.classList.contains("robin-inline-fc-row"), "Header row should receive robin-inline-fc-row");
+  assert.strictEqual(
+    article.children.filter((c) => c.classList.contains("robin-inline-fc")).length,
+    0,
+    "Badge must NOT be placed at article root above [role=group]"
+  );
+  assert.strictEqual(
+    article.children.indexOf(headerRow) < article.children.indexOf(actionGroup),
+    true
+  );
+  const bars = headerRow.children.filter((c) => c.classList.contains("robin-inline-fc"));
+  assert.strictEqual(bars.length, 1);
+  assert.strictEqual(headerRow.children.indexOf(bars[0]), headerRow.children.indexOf(middotGroup) + 1);
+  assert(headerRow.children.indexOf(bars[0]) < headerRow.children.indexOf(moreBtn));
+  assert.strictEqual(bars[0].getAttribute("data-state"), "loading");
+
+  // Result state updates same bar in place with ONLY the clickable score pill (no inline breakdown)
+  assert.strictEqual(
+    h.window.__ROBIN_SHOW_INLINE_FACT_CHECK__({
+      requestId: reqId,
+      state: "result",
+      score: 8.4,
+      label: "Credible",
+      sensational: 0.12,
+      unsupported: 0.25,
+      opinion: 0.72,
+    }),
+    true
+  );
+  assert.strictEqual(
+    headerRow.children.filter((c) => c.classList.contains("robin-inline-fc")).length,
+    1,
+    "Updating inline result must reuse the existing bar"
+  );
+  const bar = bars[0];
+  assert.strictEqual(bar.getAttribute("data-state"), "result");
+  assert(bar.classList.contains("is-result"), "Result bar should have is-result class");
+  assert.strictEqual(bar.children.length, 1, "Result bar should only contain the compact score button");
+  const scoreBtn = bar.children[0];
+  assert.strictEqual(scoreBtn.tagName, "BUTTON");
+  assert.strictEqual(scoreBtn.textContent, "Fact check score: 8.4");
+  assert(scoreBtn.getAttribute("title").includes("Credible"), "Tooltip should keep verdict context");
+  assert(scoreBtn.getAttribute("title").includes("Opinion 72%"), "Tooltip should keep flags >= 50%");
+  assert(!scoreBtn.getAttribute("title").includes("Sensational"), "Tooltip should omit flags below 50%");
+
+  // Tapping the score pill triggers a detailed fact check (forceDetailed: true) immediately
+  let stopped = false;
+  let prevented = false;
+  for (const fn of scoreBtn._listeners.click || []) {
+    fn({ stopPropagation() { stopped = true; }, preventDefault() { prevented = true; } });
+  }
+  assert(stopped && prevented, "Score tap must preventDefault and stopPropagation");
+  assert.strictEqual(h.iosCalls.length, 2, "Score tap must dispatch a detailed fact-check request");
+  assert.strictEqual(h.iosCalls[1].forceDetailed, true, "Score tap must set forceDetailed: true");
+  assert.strictEqual(h.iosCalls[1].requestId, undefined, "Detailed request must not overwrite inline pill");
+
+  // Simulating SPA unmount + remount with same statusId restores the cached pill
+  const remounted = createTweet({ text: "Inline test post", statusId: "998877" });
+  const remountRow = createMockElement("div", {}, remounted.article);
+  const remountMiddot = createMockElement("div", {}, remountRow);
+  remountMiddot.classList.add("x-middot-group");
+  remounted.article.children.pop();
+  remounted.article.children.unshift(remountRow);
+  const prevQsa = h.document.querySelectorAll;
+  h.document.querySelectorAll = (sel) => (sel === "article" ? [remounted.article] : prevQsa(sel));
+  h.window.__ROBIN_REAPPLY_INLINE_FACT_CHECKS__();
+  h.document.querySelectorAll = prevQsa;
+  const restoredBars = remountRow.children.filter((c) => c.classList.contains("robin-inline-fc"));
+  assert.strictEqual(restoredBars.length, 1, "Remounted article must get its cached score pill back");
+  assert.strictEqual(restoredBars[0].children[0].textContent, "Fact check score: 8.4");
+  for (const fn of restoredBars[0].children[0]._listeners.click || []) {
+    fn({ stopPropagation() {}, preventDefault() {} });
+  }
+  assert.strictEqual(h.iosCalls.length, 3, "Tapping restored pill must trigger detailed fact check");
+  assert.strictEqual(h.iosCalls[2].forceDetailed, true);
+
+  // Long-pressing twice while a loading/result pill is already present must be ignored
+  // (no duplicate API call, no duplicate pill).
+  h.advanceBy(1500);
+  const callsBeforeRepeat = h.iosCalls.length;
+  assert.strictEqual(h.window.__ROBIN_NATIVE_LONG_PRESS__(100, 100), false);
+  assert.strictEqual(
+    h.iosCalls.length,
+    callsBeforeRepeat,
+    "Second long-press on a scored post must NOT call the API again"
+  );
+  assert.strictEqual(
+    headerRow.children.filter((c) => c.classList.contains("robin-inline-fc")).length,
+    1,
+    "Second long-press must not duplicate the pill"
+  );
+
+  // Nested div[role="article"] inside an outer <article> (x-web DOM shape) must also ignore repeat long-press
+  const hNested = createHarness();
+  const outerArt = createMockElement("article", {});
+  const innerRoleArt = createMockElement("div", { role: "article" }, outerArt);
+  const nestedRow = createMockElement("div", {}, innerRoleArt);
+  const nestedMiddot = createMockElement("div", {}, nestedRow);
+  nestedMiddot.classList.add("x-middot-group");
+  const nestedText = createMockElement("div", { "data-testid": "tweetText" }, innerRoleArt);
+  nestedText.innerText = "Nested quote post";
+  const nestedLink = createMockElement("a", { href: "/bob/status/556677" }, innerRoleArt);
+  nestedLink.innerText = "5m";
+  hNested.setHitTest(nestedText);
+  assert.strictEqual(hNested.window.__ROBIN_NATIVE_LONG_PRESS__(100, 100), true);
+  const nReq1 = hNested.iosCalls[0].requestId;
+  assert.strictEqual(
+    hNested.window.__ROBIN_SHOW_INLINE_FACT_CHECK__({ requestId: nReq1, state: "result", score: 5.5, label: "Mixed" }),
+    true
+  );
+  hNested.advanceBy(1500);
+  assert.strictEqual(hNested.window.__ROBIN_NATIVE_LONG_PRESS__(100, 100), false);
+  assert.strictEqual(hNested.iosCalls.length, 1, "Nested repeat long-press must not call the API again");
+  assert.strictEqual(
+    nestedRow.children.filter((c) => c.classList.contains("robin-inline-fc")).length,
+    1,
+    "Second long-press on nested div[role=article] must not duplicate the pill"
+  );
+
+  // Error state still allows long-press retry and renders a dismiss button that cleans up robin-inline-fc-row
+  assert.strictEqual(
+    h.window.__ROBIN_SHOW_INLINE_FACT_CHECK__({
+      requestId: reqId,
+      state: "error",
+      message: "Fast check unavailable.",
+    }),
+    true
+  );
+  h.advanceBy(1500);
+  assert.strictEqual(h.window.__ROBIN_NATIVE_LONG_PRESS__(100, 100), true, "Long-press should retry after error");
+  assert.strictEqual(h.iosCalls.length, callsBeforeRepeat + 1);
+  assert.strictEqual(
+    headerRow.children.filter((c) => c.classList.contains("robin-inline-fc")).length,
+    1
+  );
+  const dismissBtn = bar.children.find((c) => c.classList.contains("robin-inline-fc-dismiss"));
+  assert(dismissBtn, "Error state should include a dismiss button");
+  let errStopped = false;
+  let errPrevented = false;
+  for (const fn of dismissBtn._listeners.click || []) {
+    fn({ stopPropagation() { errStopped = true; }, preventDefault() { errPrevented = true; } });
+  }
+  assert(errStopped && errPrevented, "Dismiss click must preventDefault and stopPropagation");
+  assert.strictEqual(headerRow.children.filter((c) => c.classList.contains("robin-inline-fc")).length, 0);
+  assert(!headerRow.classList.contains("robin-inline-fc-row"), "Dismiss should clean up robin-inline-fc-row");
+
+  // Classic DOM fallback ([data-testid="User-Name"]) also places inline on the top line
+  const h2 = createHarness();
+  const classic = createTweet({ text: "Classic tweet", statusId: "112233" });
+  const userRow = createMockElement("div", {}, classic.article);
+  const userName = createMockElement("div", { "data-testid": "User-Name" }, userRow);
+  const classicMore = createMockElement("button", { "aria-label": "More" }, userRow);
+  classic.article.children.pop();
+  classic.article.children.unshift(userRow);
+  h2.setHitTest(classic.textEl);
+  assert.strictEqual(h2.window.__ROBIN_NATIVE_LONG_PRESS__(100, 100), true);
+  const reqId2 = h2.iosCalls[0].requestId;
+  assert.strictEqual(
+    h2.window.__ROBIN_SHOW_INLINE_FACT_CHECK__({ requestId: reqId2, state: "result", score: 2, label: "False" }),
+    true
+  );
+  const classicBars = userRow.children.filter((c) => c.classList.contains("robin-inline-fc"));
+  assert.strictEqual(classicBars.length, 1);
+  assert.strictEqual(userRow.children.indexOf(classicBars[0]), userRow.children.indexOf(userName) + 1);
+  assert(userRow.children.indexOf(classicBars[0]) < userRow.children.indexOf(classicMore));
+
+  // Verify CSS parity for inline badge
+  const iosCss = fs.readFileSync(
+    path.join(__dirname, "..", "ios", "Robin", "Resources", "x-filter", "filter-core.css"),
+    "utf8"
+  );
+  const androidCss = fs.readFileSync(
+    path.join(__dirname, "..", "android", "app", "src", "main", "assets", "x-filter", "filter-core.css"),
+    "utf8"
+  );
+  assert.strictEqual(iosCss, androidCss, "iOS and Android filter-core.css must match");
+  assert(iosCss.includes(".robin-inline-fc"), "filter-core.css must style .robin-inline-fc");
+  assert(iosCss.includes(".robin-inline-fc-row"), "filter-core.css must style .robin-inline-fc-row");
 }
 
 console.log("ALL FACT-CHECK LONG-PRESS TESTS PASSED!");

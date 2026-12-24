@@ -176,6 +176,7 @@ struct XWebFeedView: View {
     @State private var welcomeAutoRetryCount = 0
     @State private var welcomeRetryTask: Task<Void, Never>?
     @State private var activeFactCheck: FactCheckRequest?
+    @State private var windowSize: CGSize = .zero
     @State private var qualityFilterActive = false
     @State private var qualityFilteredCount = 0
     @State private var revealFilteredSlop = false
@@ -278,7 +279,7 @@ struct XWebFeedView: View {
                     onInteract: noteUserInteraction,
                     onWelcomeRetry: retryWelcomeLoad,
                     onCleanBoot: { welcomeAutoRetryCount = 0 },
-                    onFactCheck: { req in activeFactCheck = req },
+                    onFactCheck: handleFactCheckRequest,
                     onQualityStatus: { active, count, revealed in
                         qualityFilterActive = active
                         qualityFilteredCount = count
@@ -344,6 +345,13 @@ struct XWebFeedView: View {
             .animation(.easeInOut(duration: 0.2), value: showBootCover)
         }
         .animation(.easeInOut(duration: 0.15), value: showScrollTop)
+        .onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { newSize in
+            if newSize.width > 0, newSize.height > 0 {
+                windowSize = newSize
+            }
+        }
         .sheet(isPresented: Binding(
             get: { chrome.infoPresented },
             set: { chrome.infoPresented = $0 }
@@ -364,8 +372,12 @@ struct XWebFeedView: View {
             .presentationBackground(.background)
         }
         .sheet(item: $activeFactCheck) { req in
-            FactCheckSheet(request: req, initialModel: factCheckModel.selectedModel)
-                .environment(factCheckModel)
+            FactCheckSheet(
+                request: req,
+                initialModel: modelForFactCheck(req),
+                containerSize: windowSize
+            )
+            .environment(factCheckModel)
         }
         .onChange(of: filterStore.settings) { oldSettings, newSettings in
             if newSettings.forYouQualityFilter == .off {
@@ -578,6 +590,81 @@ struct XWebFeedView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .background(colorScheme == .dark ? Self.robinHeaderDark : Self.robinHeaderLight)
+    }
+
+    private func modelForFactCheck(_ req: FactCheckRequest) -> FactCheckModelOption {
+        let selected = factCheckModel.selectedModel
+        if req.forceDetailed && selected.isDecisionModel {
+            return factCheckModel.availableModels.first(where: { !$0.isDecisionModel }) ?? selected
+        }
+        return selected
+    }
+
+    private func handleFactCheckRequest(_ req: FactCheckRequest) {
+        let model = factCheckModel.selectedModel
+        guard !req.forceDetailed,
+              model.isDecisionModel,
+              let requestId = req.requestId,
+              let targetWebView = webView else {
+            activeFactCheck = req
+            return
+        }
+
+        sendInlineFactCheck(
+            to: targetWebView,
+            payload: [
+                "requestId": requestId,
+                "state": "loading",
+                "label": "Checking credibility with \(model.label)…",
+            ]
+        )
+
+        Task {
+            do {
+                let outcome = try await GenerativeAIService.factCheckTweet(
+                    text: req.text,
+                    author: req.author,
+                    tweetURL: req.tweetURL,
+                    externalLinks: req.externalLinks,
+                    imageURLs: req.imageURLs,
+                    model: model
+                )
+                let res = outcome.result
+                var payload: [String: Any] = [
+                    "requestId": requestId,
+                    "state": "result",
+                    "score": res.decisionScore ?? Double(res.score),
+                    "label": res.verdict,
+                ]
+                if let s = res.decisionSensational { payload["sensational"] = s }
+                if let u = res.decisionUnsupported { payload["unsupported"] = u }
+                if let o = res.decisionOpinion { payload["opinion"] = o }
+                await MainActor.run {
+                    sendInlineFactCheck(to: targetWebView, payload: payload)
+                }
+            } catch {
+                await MainActor.run {
+                    sendInlineFactCheck(
+                        to: targetWebView,
+                        payload: [
+                            "requestId": requestId,
+                            "state": "error",
+                            "message": error.localizedDescription,
+                        ]
+                    )
+                }
+            }
+        }
+    }
+
+    private func sendInlineFactCheck(to webView: WKWebView, payload: [String: Any]) {
+        guard JSONSerialization.isValidJSONObject(payload),
+              let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8) else { return }
+        webView.evaluateJavaScript(
+            "window.__ROBIN_SHOW_INLINE_FACT_CHECK__ && window.__ROBIN_SHOW_INLINE_FACT_CHECK__(\(json));",
+            completionHandler: nil
+        )
     }
 
     private func handleScroll(y: CGFloat) {
@@ -1269,6 +1356,8 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
             let links = linkStrs.compactMap { URL(string: $0) }
             let imageStrs = dict["images"] as? [String] ?? []
             let imageURLs = imageStrs.compactMap { URL(string: $0) }
+            let requestId = (dict["requestId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            let forceDetailed = dict["forceDetailed"] as? Bool ?? false
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !imageURLs.isEmpty else { return }
             DispatchQueue.main.async {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -1277,7 +1366,9 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
                     author: author,
                     tweetURL: tweetURL,
                     externalLinks: links,
-                    imageURLs: imageURLs
+                    imageURLs: imageURLs,
+                    requestId: requestId,
+                    forceDetailed: forceDetailed
                 ))
             }
             return

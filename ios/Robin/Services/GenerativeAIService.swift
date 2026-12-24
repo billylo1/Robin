@@ -68,6 +68,10 @@ struct FactCheckResult: Hashable, Sendable {
     var sourceRating: SourceCredibilityRating? = nil
     var author: String? = nil
     var tweetURL: URL? = nil
+    var decisionScore: Double? = nil
+    var decisionSensational: Double? = nil
+    var decisionUnsupported: Double? = nil
+    var decisionOpinion: Double? = nil
 }
 
 struct FactCheckOutcome: Sendable {
@@ -389,7 +393,11 @@ enum GenerativeAIService {
             searchSuggestionsHTML: nil,
             sourceRating: sourceRating,
             author: author,
-            tweetURL: tweetURL
+            tweetURL: tweetURL,
+            decisionScore: decoded.score,
+            decisionSensational: decoded.sensational,
+            decisionUnsupported: decoded.unsupported,
+            decisionOpinion: decoded.opinion
         )
 
         let ms = Int((ContinuousClock.now - started) / .milliseconds(1))

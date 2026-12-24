@@ -347,8 +347,10 @@ private class FactCheckBridge(
                         if (!item.isNullOrBlank()) imageUrls.add(item)
                     }
                 }
+                val requestId = json.optString("requestId").takeIf { it.isNotBlank() }
+                val forceDetailed = json.optBoolean("forceDetailed", false)
                 if (text.isEmpty() && imageUrls.isEmpty()) return@post
-                Log.i(TAG, "FactCheckBridge: dispatching fact check (textLen=${text.length}, images=${imageUrls.size})")
+                Log.i(TAG, "FactCheckBridge: dispatching fact check (textLen=${text.length}, images=${imageUrls.size}, forceDetailed=$forceDetailed)")
                 onFactCheck(
                     FactCheckRequest(
                         text = text,
@@ -356,6 +358,8 @@ private class FactCheckBridge(
                         tweetURL = url,
                         externalLinks = links,
                         imageUrls = imageUrls,
+                        requestId = requestId,
+                        forceDetailed = forceDetailed,
                     )
                 )
             }.onFailure { e ->
@@ -1709,7 +1713,56 @@ fun XWebFeedScreen(
                             }.onFailure { e ->
                                 Log.w(TAG, "Haptic vibration failed", e)
                             }
-                            activeFactCheck = request
+                            val selectedModel = AppGraph.factCheckModel.selectedModel.value
+                            val reqId = request.requestId
+                            if (!request.forceDetailed && selectedModel.isDecisionModel && !reqId.isNullOrBlank()) {
+                                val targetWebView = webViewRef
+                                val sendInline: (JSONObject) -> Unit = { payload ->
+                                    targetWebView?.post {
+                                        targetWebView.evaluateJavascript(
+                                            "window.__ROBIN_SHOW_INLINE_FACT_CHECK__ && window.__ROBIN_SHOW_INLINE_FACT_CHECK__($payload);",
+                                            null,
+                                        )
+                                    }
+                                }
+                                sendInline(
+                                    JSONObject()
+                                        .put("requestId", reqId)
+                                        .put("state", "loading")
+                                        .put("label", "Checking credibility with ${selectedModel.label}…"),
+                                )
+                                scope.launch {
+                                    try {
+                                        val outcome = org.evergreenlabs.robin.firebase.GenerativeAIService.factCheckTweet(
+                                            text = request.text,
+                                            author = request.author,
+                                            tweetURL = request.tweetURL,
+                                            externalLinks = request.externalLinks,
+                                            imageUrls = request.imageUrls,
+                                            model = selectedModel,
+                                        )
+                                        val res = outcome.result
+                                        val payload = JSONObject()
+                                            .put("requestId", reqId)
+                                            .put("state", "result")
+                                            .put("score", res.decisionScore ?: res.score.toDouble())
+                                            .put("label", res.verdict)
+                                        res.decisionSensational?.let { payload.put("sensational", it) }
+                                        res.decisionUnsupported?.let { payload.put("unsupported", it) }
+                                        res.decisionOpinion?.let { payload.put("opinion", it) }
+                                        sendInline(payload)
+                                    } catch (e: Exception) {
+                                        sendInline(
+                                            JSONObject()
+                                                .put("requestId", reqId)
+                                                .put("state", "error")
+                                                .put("message", e.message ?: "Fast check unavailable."),
+                                        )
+                                    }
+                                }
+                            } else {
+                                activeFactCheck = request
+                            }
                         },
                         "RobinFactCheck",
                     )
@@ -2227,8 +2280,15 @@ fun XWebFeedScreen(
     }
 
     activeFactCheck?.let { req ->
+        val selected = AppGraph.factCheckModel.selectedModel.value
+        val sheetModel = if (req.forceDetailed && selected.isDecisionModel) {
+            AppGraph.factCheckModel.availableModels.value.firstOrNull { !it.isDecisionModel } ?: selected
+        } else {
+            selected
+        }
         FactCheckSheet(
             request = req,
+            initialModel = sheetModel,
             onDismiss = { activeFactCheck = null },
         )
     }

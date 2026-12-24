@@ -5785,6 +5785,7 @@
     forceForYou();
     hideForYouTab();
     preferLatest();
+    reapplyInlineFactCheckBadges();
 
     var settings = currentSettings();
     var qualityActive = isQualityFeedActive(settings);
@@ -6552,7 +6553,7 @@
     return !!(
       targetEl.closest &&
       targetEl.closest(
-        'button, input, textarea, select, [contenteditable="true"], video, audio, [data-testid="videoComponent"]'
+        'button, input, textarea, select, [contenteditable="true"], video, audio, [data-testid="videoComponent"], .robin-inline-fc'
       )
     );
   }
@@ -6729,9 +6730,335 @@
     };
   }
 
-  function triggerFactCheck(article) {
+  var factCheckInlineReqSeq = 0;
+  var factCheckInlineArticles = Object.create(null);
+  var factCheckInlineKeys = [];
+  var factCheckInlineArticleCacheKeys = Object.create(null);
+  var FACT_CHECK_CACHE_STORAGE_KEY = "robin_inline_fc_v1";
+  var FACT_CHECK_CACHE_MAX = 120;
+  var factCheckCachedResults = Object.create(null);
+  var factCheckCachedKeys = [];
+
+  function loadFactCheckCache() {
+    try {
+      if (typeof sessionStorage === "undefined" || !sessionStorage.getItem) return;
+      var raw = sessionStorage.getItem(FACT_CHECK_CACHE_STORAGE_KEY);
+      if (!raw) return;
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") return;
+      var keys = Object.keys(parsed);
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        var v = parsed[k];
+        if (v && typeof v === "object" && typeof v.score === "number") {
+          factCheckCachedResults[k] = v;
+          factCheckCachedKeys.push(k);
+        }
+      }
+      while (factCheckCachedKeys.length > FACT_CHECK_CACHE_MAX) {
+        var oldK = factCheckCachedKeys.shift();
+        delete factCheckCachedResults[oldK];
+      }
+    } catch (e) {}
+  }
+
+  function saveFactCheckCache() {
+    try {
+      if (typeof sessionStorage === "undefined" || !sessionStorage.setItem) return;
+      sessionStorage.setItem(FACT_CHECK_CACHE_STORAGE_KEY, JSON.stringify(factCheckCachedResults));
+    } catch (e) {}
+  }
+
+  function factCheckKeyForArticle(article) {
+    if (!article || !article.querySelector) return "";
+    var statusId = statusIdFromArticle(article);
+    if (statusId) return "s:" + statusId;
+    var textEl = article.querySelector('[data-testid="tweetText"]');
+    var txt = textEl ? (textEl.innerText || textEl.textContent || "").trim() : "";
+    if (!txt) return "";
+    return "t:" + txt.slice(0, 120);
+  }
+
+  function cacheFactCheckResult(key, data) {
+    if (!key || !data || data.state !== "result") return;
+    if (!Object.prototype.hasOwnProperty.call(factCheckCachedResults, key)) {
+      factCheckCachedKeys.push(key);
+    }
+    factCheckCachedResults[key] = {
+      state: "result",
+      score: data.score,
+      label: data.label,
+      sensational: data.sensational,
+      unsupported: data.unsupported,
+      opinion: data.opinion,
+    };
+    while (factCheckCachedKeys.length > FACT_CHECK_CACHE_MAX) {
+      var oldest = factCheckCachedKeys.shift();
+      delete factCheckCachedResults[oldest];
+    }
+    saveFactCheckCache();
+  }
+
+  loadFactCheckCache();
+
+  function registerFactCheckArticle(article) {
+    factCheckInlineReqSeq += 1;
+    var reqId = "fc_" + factCheckInlineReqSeq;
+    factCheckInlineArticles[reqId] = article;
+    var cacheKey = factCheckKeyForArticle(article);
+    if (cacheKey) factCheckInlineArticleCacheKeys[reqId] = cacheKey;
+    factCheckInlineKeys.push(reqId);
+    while (factCheckInlineKeys.length > 40) {
+      var oldest = factCheckInlineKeys.shift();
+      delete factCheckInlineArticles[oldest];
+      delete factCheckInlineArticleCacheKeys[oldest];
+    }
+    return reqId;
+  }
+
+  function clearInlineFactCheckChildren(node) {
+    while (node.firstChild) {
+      node.removeChild(node.firstChild);
+    }
+  }
+
+  function cleanupInlineFactCheckRow(parent) {
+    if (!parent || !parent.classList || !parent.classList.contains("robin-inline-fc-row")) {
+      return;
+    }
+    var stillHasBadge = parent.querySelector && parent.querySelector(".robin-inline-fc");
+    if (!stillHasBadge) {
+      parent.classList.remove("robin-inline-fc-row");
+    }
+  }
+
+  function findHeaderGroupForArticle(article) {
+    if (!article || !article.querySelector) return null;
+    return (
+      article.querySelector(".x-middot-group") ||
+      article.querySelector('[data-testid="User-Name"]')
+    );
+  }
+
+  function findOwnInlineFactCheckBadge(article) {
+    if (!article || !article.querySelector) return null;
+    var headerGroup = findHeaderGroupForArticle(article);
+    var headerRow = headerGroup && headerGroup.parentNode;
+    if (headerRow && headerRow.querySelector) {
+      var inHeader = headerRow.querySelector(".robin-inline-fc");
+      if (inHeader) return inHeader;
+    }
+    var matches = article.querySelectorAll ? article.querySelectorAll(".robin-inline-fc") : [];
+    for (var i = 0; i < matches.length; i++) {
+      var el = matches[i];
+      if (!el) continue;
+      if (el._robinOwnerArticle === article) return el;
+      var owner = el.closest ? el.closest('article, [role="article"]') : null;
+      if (!owner || owner === article) return el;
+    }
+    return null;
+  }
+
+  function findInlineFactCheckContainer(article) {
+    if (!article || !article.querySelector) return null;
+    var existing = findOwnInlineFactCheckBadge(article);
+    if (existing) {
+      existing._robinOwnerArticle = article;
+      return existing;
+    }
+
+    var bar = document.createElement("div");
+    bar.className = "robin-inline-fc";
+    bar._robinOwnerArticle = article;
+    bar.setAttribute("role", "status");
+    bar.setAttribute("aria-live", "polite");
+    var stop = function (ev) {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+    };
+    bar.addEventListener("click", stop, false);
+    bar.addEventListener("pointerdown", stop, false);
+    bar.addEventListener("touchstart", stop, false);
+
+    // Place inline with the tweet's top author/timestamp line (never inside
+    // .x-middot-group itself so it won't inherit middot separators).
+    var headerGroup = findHeaderGroupForArticle(article);
+    if (headerGroup && headerGroup.parentNode) {
+      var headerRow = headerGroup.parentNode;
+      if (headerRow.classList) {
+        headerRow.classList.add("robin-inline-fc-row");
+      }
+      headerRow.insertBefore(bar, headerGroup.nextSibling || null);
+      return bar;
+    }
+
+    var tweetText = article.querySelector('[data-testid="tweetText"]');
+    if (tweetText && tweetText.parentNode) {
+      tweetText.parentNode.insertBefore(bar, tweetText);
+    } else if (article.firstChild) {
+      article.insertBefore(bar, article.firstChild);
+    } else if (article.appendChild) {
+      article.appendChild(bar);
+    }
+    return bar;
+  }
+
+  function appendInlineDismissButton(bar) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "robin-inline-fc-dismiss";
+    btn.setAttribute("aria-label", "Dismiss credibility check");
+    btn.textContent = "\u00d7";
+    btn.addEventListener(
+      "click",
+      function (ev) {
+        if (ev && ev.preventDefault) ev.preventDefault();
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        var parent = bar.parentNode;
+        if (parent) {
+          parent.removeChild(bar);
+          cleanupInlineFactCheckRow(parent);
+        }
+      },
+      false
+    );
+    bar.appendChild(btn);
+  }
+
+  function renderInlineFactCheck(article, data) {
+    if (!article || article.isConnected === false || !data) return false;
+    var bar = findInlineFactCheckContainer(article);
+    if (!bar) return false;
+
+    clearInlineFactCheckChildren(bar);
+    bar.setAttribute("data-state", data.state || "loading");
+    if (bar.classList) {
+      bar.classList.remove("is-result");
+      bar.classList.remove("is-loading");
+      bar.classList.remove("is-error");
+    }
+
+    if (data.state === "loading") {
+      if (bar.classList) bar.classList.add("is-loading");
+      var spinner = document.createElement("span");
+      spinner.className = "robin-inline-fc-spinner";
+      spinner.setAttribute("aria-label", data.label || "Checking credibility\u2026");
+      bar.appendChild(spinner);
+      return true;
+    }
+
+    if (data.state === "error") {
+      if (bar.classList) bar.classList.add("is-error");
+      var errText = document.createElement("span");
+      errText.className = "robin-inline-fc-status";
+      errText.textContent = data.message || "Fast check unavailable.";
+      bar.appendChild(errText);
+      appendInlineDismissButton(bar);
+      return true;
+    }
+
+    if (bar.classList) bar.classList.add("is-result");
+
+    var scoreNum =
+      typeof data.score === "number" && isFinite(data.score)
+        ? Math.max(0, Math.min(10, data.score))
+        : 0;
+    var scoreStr = scoreNum.toFixed(1);
+
+    var details = [];
+    if (data.label) details.push(String(data.label));
+    if (typeof data.sensational === "number" && data.sensational >= 0.5) {
+      details.push("Sensational " + Math.round(data.sensational * 100) + "%");
+    }
+    if (typeof data.unsupported === "number" && data.unsupported >= 0.5) {
+      details.push("Unsupported " + Math.round(data.unsupported * 100) + "%");
+    }
+    if (typeof data.opinion === "number" && data.opinion >= 0.5) {
+      details.push("Opinion " + Math.round(data.opinion * 100) + "%");
+    }
+    var summary =
+      "Fact check score: " +
+      scoreStr +
+      "/10" +
+      (details.length ? " \u2014 " + details.join(" \u00b7 ") : "") +
+      ". Tap for detailed fact check.";
+
+    var pill = document.createElement("button");
+    pill.type = "button";
+    pill.className =
+      "robin-inline-fc-score " +
+      (scoreNum <= 3 ? "is-low" : scoreNum <= 6 ? "is-mixed" : "is-good");
+    pill.textContent = "Fact check score: " + scoreStr;
+    pill.setAttribute("title", summary);
+    pill.setAttribute("aria-label", summary);
+    pill.addEventListener(
+      "click",
+      function (ev) {
+        if (ev && ev.preventDefault) ev.preventDefault();
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        triggerFactCheck(article, { forceDetailed: true });
+      },
+      false
+    );
+    bar.appendChild(pill);
+    return true;
+  }
+
+  function reapplyInlineFactCheckBadges() {
+    if (!factCheckCachedKeys.length || !document || !document.querySelectorAll) return;
+    var articles = document.querySelectorAll("article");
+    for (var i = 0; i < articles.length; i++) {
+      var art = articles[i];
+      if (!art || findOwnInlineFactCheckBadge(art)) continue;
+      var key = factCheckKeyForArticle(art);
+      if (key && Object.prototype.hasOwnProperty.call(factCheckCachedResults, key)) {
+        renderInlineFactCheck(art, factCheckCachedResults[key]);
+      }
+    }
+  }
+
+  window.__ROBIN_REAPPLY_INLINE_FACT_CHECKS__ = reapplyInlineFactCheckBadges;
+
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("popstate", function () {
+      reapplyInlineFactCheckBadges();
+    });
+    window.addEventListener("pageshow", function () {
+      reapplyInlineFactCheckBadges();
+    });
+  }
+
+  window.__ROBIN_SHOW_INLINE_FACT_CHECK__ = function (data) {
+    if (!data || !data.requestId) return false;
+    var article = factCheckInlineArticles[data.requestId];
+    var cacheKey =
+      factCheckInlineArticleCacheKeys[data.requestId] ||
+      (article ? factCheckKeyForArticle(article) : "");
+    if (data.state === "result" && cacheKey) {
+      cacheFactCheckResult(cacheKey, data);
+    }
+    var rendered = renderInlineFactCheck(article, data);
+    // If the original article node was unmounted while the request was in flight,
+    // re-apply to the newly mounted node with the same status/text key.
+    if (!rendered && data.state === "result" && cacheKey) {
+      reapplyInlineFactCheckBadges();
+      return true;
+    }
+    return rendered;
+  };
+
+  function triggerFactCheck(article, options) {
+    var forceDetailed = !!(options && options.forceDetailed);
+    if (!forceDetailed) {
+      var existingBadge = findOwnInlineFactCheckBadge(article);
+      if (existingBadge) {
+        var existingState = existingBadge.getAttribute && existingBadge.getAttribute("data-state");
+        if (existingState === "loading" || existingState === "result") {
+          return false;
+        }
+      }
+    }
     var now = Date.now();
-    if (lastFactCheckTriggeredAt && now - lastFactCheckTriggeredAt < FACT_CHECK_DEDUPE_MS) {
+    if (!forceDetailed && lastFactCheckTriggeredAt && now - lastFactCheckTriggeredAt < FACT_CHECK_DEDUPE_MS) {
       return false;
     }
     var payload = extractTweetData(article);
@@ -6739,22 +7066,29 @@
       reportLongPressMiss("extract_empty", article);
       return false;
     }
+    if (forceDetailed) {
+      payload.forceDetailed = true;
+    } else {
+      payload.requestId = registerFactCheckArticle(article);
+    }
 
-    lastFactCheckTriggeredAt = now;
-    clearFactCheckNativeFallback();
+    if (!forceDetailed) {
+      lastFactCheckTriggeredAt = now;
+      clearFactCheckNativeFallback();
 
-    article.classList.add("robin-factcheck-pulse");
-    setTimeout(function () {
-      article.classList.remove("robin-factcheck-pulse");
-    }, 600);
+      article.classList.add("robin-factcheck-pulse");
+      setTimeout(function () {
+        article.classList.remove("robin-factcheck-pulse");
+      }, 600);
 
-    clearSuppressNextContextMenu();
-    suppressNextContextMenu = true;
-    suppressNextContextMenuTimer = setTimeout(clearSuppressNextContextMenu, 800);
+      clearSuppressNextContextMenu();
+      suppressNextContextMenu = true;
+      suppressNextContextMenuTimer = setTimeout(clearSuppressNextContextMenu, 800);
 
-    clearSuppressNextClick();
-    suppressNextClick = true;
-    suppressNextClickTimer = setTimeout(clearSuppressNextClick, 600);
+      clearSuppressNextClick();
+      suppressNextClick = true;
+      suppressNextClickTimer = setTimeout(clearSuppressNextClick, 600);
+    }
 
     try {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.robinFactCheck) {

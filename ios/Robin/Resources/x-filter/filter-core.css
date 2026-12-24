@@ -319,6 +319,135 @@ article[data-testid="tweet"].robin-factcheck-pulse {
   }
 }
 
+/* Inline fast fact-check badge (Gemini Decision 2) — placed on the top author line */
+.robin-inline-fc-row {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  column-gap: 6px !important;
+  row-gap: 2px !important;
+}
+.robin-inline-fc {
+  display: inline-flex !important;
+  align-items: center !important;
+  align-self: center !important;
+  flex-wrap: nowrap !important;
+  gap: 5px !important;
+  margin: 0.125rem 0 0.25rem 0 !important;
+  padding: 2px 5px 2px 2px !important;
+  max-width: 100% !important;
+  border-radius: 999px !important;
+  border: 1px solid rgba(127, 127, 127, 0.24) !important;
+  background-color: rgba(127, 127, 127, 0.12) !important;
+  color: inherit !important;
+  font-family: TwitterChirp, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+  font-size: 0.8125rem !important;
+  line-height: 1.2 !important;
+  box-sizing: border-box !important;
+  flex: 0 1 auto !important;
+  min-width: 0 !important;
+}
+.robin-inline-fc-row > .robin-inline-fc {
+  margin: 0 auto 0 0.5rem !important;
+}
+.robin-inline-fc.is-result,
+.robin-inline-fc.is-loading {
+  background-color: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+}
+.robin-inline-fc-score {
+  display: inline-flex !important;
+  align-items: center !important;
+  padding: 0.18em 0.65em !important;
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 999px !important;
+  font-family: inherit !important;
+  font-size: 0.8125rem !important;
+  font-weight: 700 !important;
+  line-height: 1.25 !important;
+  color: #ffffff !important;
+  font-variant-numeric: tabular-nums !important;
+  white-space: nowrap !important;
+  cursor: pointer !important;
+  flex: 0 0 auto !important;
+  -webkit-tap-highlight-color: transparent !important;
+}
+.robin-inline-fc-score:hover {
+  filter: brightness(1.08) !important;
+}
+.robin-inline-fc-score:active {
+  opacity: 0.8 !important;
+}
+.robin-inline-fc-score.is-good {
+  background-color: #15803d !important;
+}
+.robin-inline-fc-score.is-mixed {
+  background-color: #b45309 !important;
+}
+.robin-inline-fc-score.is-low {
+  background-color: #b91c1c !important;
+}
+.robin-inline-fc-verdict {
+  font-weight: 600 !important;
+  min-width: 0 !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+.robin-inline-fc-flag {
+  font-size: 11px !important;
+  opacity: 0.78 !important;
+  white-space: nowrap !important;
+  flex: 0 0 auto !important;
+}
+.robin-inline-fc-status {
+  opacity: 0.85 !important;
+  font-size: 0.8125rem !important;
+  padding-left: 4px !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  min-width: 0 !important;
+}
+.robin-inline-fc-spinner {
+  width: 0.95em !important;
+  height: 0.95em !important;
+  margin-left: 0.2em !important;
+  border: 2px solid rgba(127, 127, 127, 0.35) !important;
+  border-top-color: currentColor !important;
+  border-radius: 50% !important;
+  animation: robinInlineFcSpin 0.75s linear infinite !important;
+  flex: 0 0 auto !important;
+}
+@keyframes robinInlineFcSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.robin-inline-fc-dismiss {
+  margin-left: 2px !important;
+  padding: 0 3px !important;
+  border: none !important;
+  background: transparent !important;
+  color: inherit !important;
+  opacity: 0.65 !important;
+  font-size: 14px !important;
+  line-height: 1 !important;
+  cursor: pointer !important;
+  flex: 0 0 auto !important;
+}
+@media (max-width: 520px) {
+  .robin-inline-fc-row > .robin-inline-fc.is-error {
+    order: 10 !important;
+    margin: 2px 0 4px 0 !important;
+    flex-wrap: wrap !important;
+    border-radius: 10px !important;
+    padding: 3px 6px 3px 4px !important;
+  }
+}
+
 /* Prevent native ~500ms text-selection, link callout, and drag gestures on
    tweets from aborting the 750ms long-press fact-check hold. */
 article[data-testid="tweet"],

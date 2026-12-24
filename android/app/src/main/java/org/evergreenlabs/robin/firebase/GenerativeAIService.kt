@@ -81,6 +81,10 @@ data class FactCheckResult(
     val sourceRating: SourceCredibilityRating? = null,
     val author: String? = null,
     val tweetURL: String? = null,
+    val decisionScore: Double? = null,
+    val decisionSensational: Double? = null,
+    val decisionUnsupported: Double? = null,
+    val decisionOpinion: Double? = null,
 )
 
 data class FactCheckOutcome(
@@ -432,6 +436,10 @@ object GenerativeAIService {
             sourceRating = sourceRating,
             author = author,
             tweetURL = tweetURL,
+            decisionScore = decoded.score,
+            decisionSensational = decoded.sensational,
+            decisionUnsupported = decoded.unsupported,
+            decisionOpinion = decoded.opinion,
         )
 
         return FactCheckOutcome(

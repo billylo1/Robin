@@ -1,3 +1,4 @@
+Fast credibility checks now appear inline as a compact "Fact check score" pill on the post's top line. Tap the pill to open a full detailed fact check, and the details sheet now scales to fit larger windows.
 Choose between Gemini Decision 2 (fast credibility check) and Gemini 4 Helium (detailed web-grounded fact check), fixed a crash when long-pressing a post to fact-check, and improved post header alignment under larger text sizes.
 Improved long-press fact-checking reliability with a native 750ms fallback when touch events are cancelled early.
 Improved long-press fact-checking reliability so holding on a post consistently opens the fact-check sheet.
