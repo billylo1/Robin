@@ -529,8 +529,11 @@ function runTests() {
     "filter-core.js must not cap primaryColumn at 840px"
   );
   assert.ok(
-    iosCss.includes("max-width: none !important;"),
-    "filter-core.css must remove max-width cap"
+    iosCss.includes("--x-timeline-max-width: 100% !important;") &&
+      iosCss.includes("--x-main-column-width: 100% !important;") &&
+      iosCss.includes('[class*="x-timeline-max-width"]') &&
+      iosCss.includes('[class*="x-main-column-width"]'),
+    "filter-core.css must widen x-web timeline/column width caps across all home tabs (including topics)"
   );
   assert.ok(
     iosCss.includes("@media (min-width: 768px)") &&

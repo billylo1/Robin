@@ -75,6 +75,19 @@ html[data-mt-home="1"] [aria-label="Account menu"] {
   display: none !important;
 }
 
+html[data-mt-home="1"] {
+  --x-main-column-width: 100% !important;
+  --x-timeline-max-width: 100% !important;
+}
+
+html[data-mt-home="1"] [class*="x-timeline-max-width"],
+html[data-mt-home="1"] [class*="x-main-column-width"] {
+  max-width: none !important;
+  width: 100% !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+}
+
 html[data-mt-home="1"] main,
 html[data-mt-home="1"] main[role="main"] {
   box-sizing: border-box !important;
