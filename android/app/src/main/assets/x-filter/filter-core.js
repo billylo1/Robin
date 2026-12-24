@@ -1240,21 +1240,31 @@
     return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
 
+  var CJK_UNSPACED_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
   function compileKeyword(phrase) {
     var parts = phrase.split(/\s+/);
     var body = "";
+    var firstPart = "";
+    var lastPart = "";
     for (var i = 0; i < parts.length; i++) {
       if (!parts[i]) continue;
+      if (!firstPart) firstPart = parts[i];
+      lastPart = parts[i];
       if (body) body += "\\s+";
       body += escapeRegExp(parts[i]);
     }
     if (!body) return null;
     try {
       // Letter/digit boundaries: "cat" matches "the cat." and not "category".
-      return new RegExp(
-        "(?<![\\p{L}\\p{N}])(?:" + body + ")(?![\\p{L}\\p{N}])",
-        "iu"
-      );
+      // Skip boundaries on CJK / non-space-delimited script edges so phrases
+      // match inside sentences without spaces.
+      var firstChar = Array.from(firstPart)[0] || "";
+      var lastChars = Array.from(lastPart);
+      var lastChar = lastChars[lastChars.length - 1] || "";
+      var left = CJK_UNSPACED_RE.test(firstChar) ? "" : "(?<![\\p{L}\\p{N}])";
+      var right = CJK_UNSPACED_RE.test(lastChar) ? "" : "(?![\\p{L}\\p{N}])";
+      return new RegExp(left + "(?:" + body + ")" + right, "iu");
     } catch (e) {
       return null;
     }
@@ -3015,13 +3025,24 @@
     updateCellHideDisplay(el);
   }
 
-  function cellTweetBlob(cell) {
+  var KEYWORD_EXTRA_SELECTOR =
+    '[data-testid="User-Name"], [data-testid="card.wrapper"], [data-testid="socialContext"], [data-testid="twitterArticleReadView"]';
+
+  function cellKeywordBlob(cell, textNodes) {
     if (!cell || !cell.querySelectorAll) return "";
-    var nodes = cell.querySelectorAll('[data-testid="tweetText"]');
-    if (!nodes.length) return "";
+    var nodes =
+      textNodes && textNodes.length !== undefined
+        ? textNodes
+        : cell.querySelectorAll('[data-testid="tweetText"]');
     var out = "";
     for (var i = 0; i < nodes.length; i++) {
-      out += "\n" + (nodes[i].textContent || "");
+      var t = nodes[i].textContent || "";
+      if (t) out += "\n" + t;
+    }
+    var extra = cell.querySelectorAll(KEYWORD_EXTRA_SELECTOR);
+    for (var j = 0; j < extra.length; j++) {
+      var et = extra[j].textContent || "";
+      if (et) out += "\n" + et;
     }
     return out;
   }
@@ -3037,11 +3058,30 @@
     return statusIdFromArticle(article) === focal;
   }
 
+  // Split camelCase / PascalCase / letter-digit compounds (e.g. "@AnthropicAI"
+  // -> "@Anthropic AI", "Claude4" -> "Claude 4") while keeping normal words
+  // like "category" or "@catherine" intact.
+  function splitCompoundTokens(text) {
+    try {
+      return text
+        .replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")
+        .replace(/(\p{Lu}+)(\p{Lu}\p{Ll})/gu, "$1 $2")
+        .replace(/(\p{L})(\p{N})/gu, "$1 $2")
+        .replace(/(\p{N})(\p{L})/gu, "$1 $2");
+    } catch (e) {
+      return text;
+    }
+  }
+
   function textHitsKeyword(text, patterns) {
+    if (!text) return false;
+    var split = null;
     for (var i = 0; i < patterns.length; i++) {
       var re = patterns[i];
       try {
         if (re.test(text)) return true;
+        if (split === null) split = splitCompoundTokens(text);
+        if (split !== text && re.test(split)) return true;
       } catch (e) {}
     }
     return false;
@@ -3072,7 +3112,7 @@
         unmarkKeywordHide(cell);
         continue;
       }
-      var text = cellTweetBlob(cell);
+      var text = cellKeywordBlob(cell);
       if (text && textHitsKeyword(text, patterns)) markKeywordHide(cell);
       else unmarkKeywordHide(cell);
     }
@@ -5555,7 +5595,8 @@
         ) {
           return true;
         }
-      } else if ((prev.articleEl.textContent || "").length !== prev.articleTextLen) {
+      }
+      if ((prev.articleEl.textContent || "").length !== prev.articleTextLen) {
         return true;
       }
       if (
@@ -5709,7 +5750,7 @@
       }
       unmarkLiveHide(cell);
 
-      // 5. Keyword & Language filtering (single pass over tweet text)
+      // 5. Keyword & Language filtering
       var patterns = keywordPatternsFor(settings);
       var allowedSet = allowedLanguageSetFor(settings);
 
@@ -5722,34 +5763,11 @@
       var textNodes = cell.querySelectorAll
         ? cell.querySelectorAll('[data-testid="tweetText"]')
         : [];
-      if (!textNodes || !textNodes.length) {
-        // If no text nodes, leave visible (media-only or unhydrated)
-        unmarkKeywordHide(cell);
-        unmarkLanguageHide(cell);
-        return;
-      }
 
-      var fullText = "";
-      var hasAllowedLang = false;
-      var foundAnyLang = false;
-
-      for (var ti = 0; ti < textNodes.length; ti++) {
-        var tn = textNodes[ti];
-        var txt = tn.textContent || "";
-        if (txt) fullText += "\n" + txt;
-
-        if (allowedSet && !hasAllowedLang) {
-          var l = nodeDetectedLanguage(tn);
-          if (l) {
-            foundAnyLang = true;
-            if (allowedSet[l]) hasAllowedLang = true;
-          }
-        }
-      }
-
-      // Check keyword patterns
+      // Check keyword patterns across tweet text, author name/handle, link/article cards, and social context
       if (patterns.length) {
-        if (fullText && textHitsKeyword(fullText, patterns)) {
+        var kwBlob = cellKeywordBlob(cell, textNodes);
+        if (kwBlob && textHitsKeyword(kwBlob, patterns)) {
           markKeywordHide(cell);
         } else {
           unmarkKeywordHide(cell);
@@ -5758,15 +5776,28 @@
         unmarkKeywordHide(cell);
       }
 
-      // Check allowed languages
+      // Check allowed languages (tweetText only so English handles/UI labels never skew detection)
       if (allowedSet) {
-        if (!foundAnyLang) {
-          // No recognizable language or undetermined: keep visible
-          unmarkLanguageHide(cell);
-        } else if (hasAllowedLang) {
+        if (!textNodes || !textNodes.length) {
           unmarkLanguageHide(cell);
         } else {
-          markLanguageHide(cell);
+          var hasAllowedLang = false;
+          var foundAnyLang = false;
+          for (var ti = 0; ti < textNodes.length; ti++) {
+            var l = nodeDetectedLanguage(textNodes[ti]);
+            if (l) {
+              foundAnyLang = true;
+              if (allowedSet[l]) {
+                hasAllowedLang = true;
+                break;
+              }
+            }
+          }
+          if (!foundAnyLang || hasAllowedLang) {
+            unmarkLanguageHide(cell);
+          } else {
+            markLanguageHide(cell);
+          }
         }
       } else {
         unmarkLanguageHide(cell);

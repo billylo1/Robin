@@ -57,6 +57,7 @@ const FILTER_TESTS = [
   "test-fact-check-long-press.cjs",
   "test-font-scale.cjs",
   "test-ad-filter.cjs",
+  "test-keyword-filter.cjs",
   "test-language-filter.cjs",
   "test-welcome-interstitial.cjs",
   "test-for-you-filter.cjs",

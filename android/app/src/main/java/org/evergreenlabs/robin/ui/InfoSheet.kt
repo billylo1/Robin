@@ -670,9 +670,15 @@ private fun HideKeywordsSection() {
     var draft by remember { mutableStateOf("") }
 
     fun addDraft() {
-        val next = FilterSettings.addingKeyword(settings.hideKeywords, draft) ?: return
+        val raw = draft
+        if (FilterSettings.addingKeyword(settings.hideKeywords, raw) == null) return
         draft = ""
-        scope.launch { store.update { it.copy(hideKeywords = next) } }
+        scope.launch {
+            store.update { current ->
+                val next = FilterSettings.addingKeyword(current.hideKeywords, raw) ?: return@update current
+                current.copy(hideKeywords = next)
+            }
+        }
     }
 
     Text(
