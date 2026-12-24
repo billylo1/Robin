@@ -255,4 +255,46 @@ assert.strictEqual(
   "scale === 1 must clear robin-font-scale"
 );
 
+// 5. filter-core.css keeps iOS/Android in sync and guards tweet header
+//    vertical alignment + header-to-body gap under font scaling.
+const iosCssPath = path.join(
+  __dirname,
+  "..",
+  "ios",
+  "Robin",
+  "Resources",
+  "x-filter",
+  "filter-core.css"
+);
+const androidCssPath = path.join(
+  __dirname,
+  "..",
+  "android",
+  "app",
+  "src",
+  "main",
+  "assets",
+  "x-filter",
+  "filter-core.css"
+);
+const iosCss = fs.readFileSync(iosCssPath, "utf8");
+const androidCss = fs.readFileSync(androidCssPath, "utf8");
+assert.strictEqual(
+  iosCss,
+  androidCss,
+  "iOS and Android filter-core.css copies must be identical"
+);
+assert(
+  /article\s+\.x-middot-group:has\(>\s*\.-mb-5\)\s*\{[^}]*align-items:\s*flex-start\s*!important;/.test(
+    iosCss
+  ),
+  "filter-core.css must top-align .x-middot-group headers containing .-mb-5"
+);
+assert(
+  /article\s+\.flex\.flex-col\.gap-0\\\.5:has\(>\s*div\s*>\s*\.x-middot-group\s*>\s*\.-mb-5\)\s*\{[^}]*gap:\s*0\.25rem\s*!important;/.test(
+    iosCss
+  ),
+  "filter-core.css must use a proportional rem gap between tweet header and body"
+);
+
 console.log("ALL FONT SCALE TESTS PASSED!");

@@ -156,6 +156,19 @@ html[data-mt-home="1"] [data-testid="primaryColumn"] > div > div {
   width: 100% !important;
 }
 
+/* X's tweet header (.x-middot-group) embeds the 40px avatar wrapper with
+   -mb-5 (margin-bottom: -20px), assuming a fixed 20px line height. Under
+   font scaling, align-items: center shifts the author name/handle down by
+   (lineHeight - 20px)/2 relative to the middot and timestamp and overlaps
+   the tweet body below (gap-0.5 is a fixed 2px). Top-align the header row
+   and give the header-to-body stack a proportional rem gap. */
+article .x-middot-group:has(> .-mb-5) {
+  align-items: flex-start !important;
+}
+article .flex.flex-col.gap-0\.5:has(> div > .x-middot-group > .-mb-5) {
+  gap: 0.25rem !important;
+}
+
 /* Trends “What’s happening” module if it escapes sidebarColumn hide */
 html[data-mt-home="1"]
   [aria-label="Timeline: Trending now"],
