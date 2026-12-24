@@ -33,6 +33,8 @@ PROVIDER_ID="github"
 SA_NAME="github-ios-ci"
 
 SKIP_SHARED=0
+SETUP_CURSOR_SA=0
+CURSOR_SA_NAME="cursor-cloud-agent"
 APP_SLUG=""
 GITHUB_REPO=""
 PLIST_PATH=""
@@ -57,6 +59,7 @@ while [[ $# -gt 0 ]]; do
     --provider) PROVIDER_ID="$2"; shift 2 ;;
     --sa) SA_NAME="$2"; shift 2 ;;
     --skip-shared) SKIP_SHARED=1; shift ;;
+    --cursor-sa) SETUP_CURSOR_SA=1; shift ;;
     --app) APP_SLUG="$2"; shift 2 ;;
     --repo) GITHUB_REPO="$2"; shift 2 ;;
     --plist) PLIST_PATH="$2"; shift 2 ;;
@@ -92,7 +95,22 @@ fi
 
 PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
 SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
+CURSOR_SA_EMAIL="${CURSOR_SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 WIF_PROVIDER="projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/${POOL_ID}/providers/${PROVIDER_ID}"
+
+grant_secret_accessor() {
+  local name="$1"
+  gcloud secrets add-iam-policy-binding "$name" \
+    --project="$PROJECT_ID" \
+    --member="serviceAccount:${SA_EMAIL}" \
+    --role="roles/secretmanager.secretAccessor" >/dev/null
+  if [[ "$SETUP_CURSOR_SA" -eq 1 ]]; then
+    gcloud secrets add-iam-policy-binding "$name" \
+      --project="$PROJECT_ID" \
+      --member="serviceAccount:${CURSOR_SA_EMAIL}" \
+      --role="roles/secretmanager.secretAccessor" >/dev/null
+  fi
+}
 
 upsert_secret_string() {
   local name="$1"
@@ -101,10 +119,7 @@ upsert_secret_string() {
     gcloud secrets create "$name" --project="$PROJECT_ID" --replication-policy="automatic" >/dev/null
   fi
   printf '%s' "$value" | gcloud secrets versions add "$name" --project="$PROJECT_ID" --data-file=- >/dev/null
-  gcloud secrets add-iam-policy-binding "$name" \
-    --project="$PROJECT_ID" \
-    --member="serviceAccount:${SA_EMAIL}" \
-    --role="roles/secretmanager.secretAccessor" >/dev/null
+  grant_secret_accessor "$name"
   echo "  ✓ Secret '$name' updated and granted to $SA_EMAIL"
 }
 
@@ -120,12 +135,28 @@ upsert_secret_file() {
     gcloud secrets create "$name" --project="$PROJECT_ID" --replication-policy="automatic" >/dev/null
   fi
   gcloud secrets versions add "$name" --project="$PROJECT_ID" --data-file="$filepath" >/dev/null
-  gcloud secrets add-iam-policy-binding "$name" \
-    --project="$PROJECT_ID" \
-    --member="serviceAccount:${SA_EMAIL}" \
-    --role="roles/secretmanager.secretAccessor" >/dev/null
+  grant_secret_accessor "$name"
   echo "  ✓ Secret '$name' uploaded from $filepath and granted to $SA_EMAIL"
 }
+
+if [[ "$SETUP_CURSOR_SA" -eq 1 ]]; then
+  echo "==> Ensuring Cursor Cloud Agent service account '$CURSOR_SA_EMAIL' exists..."
+  if ! gcloud iam service-accounts describe "$CURSOR_SA_EMAIL" --project="$PROJECT_ID" >/dev/null 2>&1; then
+    gcloud iam service-accounts create "$CURSOR_SA_NAME" \
+      --project="$PROJECT_ID" \
+      --display-name="Cursor Cloud Agent (iOS Secrets)"
+  fi
+  if [[ "$SKIP_SHARED" -eq 1 ]]; then
+    for s in ios-asc-key-id ios-asc-issuer-id ios-asc-key-p8 ios-dist-cert-p12 ios-dist-cert-password sentry-auth-token; do
+      if gcloud secrets describe "$s" --project="$PROJECT_ID" >/dev/null 2>&1; then
+        gcloud secrets add-iam-policy-binding "$s" \
+          --project="$PROJECT_ID" \
+          --member="serviceAccount:${CURSOR_SA_EMAIL}" \
+          --role="roles/secretmanager.secretAccessor" >/dev/null
+      fi
+    done
+  fi
+fi
 
 if [[ "$SKIP_SHARED" -eq 0 ]]; then
   echo "==> Enabling required GCP APIs on project '$PROJECT_ID'..."
@@ -226,6 +257,16 @@ if [[ -n "$GITHUB_REPO" ]]; then
     gh variable set IOS_APP_SECRET_PREFIX --repo "$GITHUB_REPO" --body "$APP_SLUG"
   fi
   echo "  ✓ Set GCP_WORKLOAD_IDENTITY_PROVIDER and GCP_SERVICE_ACCOUNT on $GITHUB_REPO"
+fi
+
+if [[ "$SETUP_CURSOR_SA" -eq 1 ]]; then
+  cat <<EOF
+
+Cursor Mac Cloud Agent setup:
+  Create a key for ${CURSOR_SA_EMAIL}, base64-encode it into Cursor's GCP_SA_KEY_B64 secret:
+    gcloud iam service-accounts keys create /tmp/cursor-sa.json --iam-account=${CURSOR_SA_EMAIL} --project=${PROJECT_ID} --billing-project=${PROJECT_ID}
+    base64 -i /tmp/cursor-sa.json | tr -d '\\n' | pbcopy && rm -f /tmp/cursor-sa.json
+EOF
 fi
 
 cat <<EOF

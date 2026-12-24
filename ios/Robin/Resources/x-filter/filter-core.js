@@ -3040,7 +3040,6 @@
   function textHitsKeyword(text, patterns) {
     for (var i = 0; i < patterns.length; i++) {
       var re = patterns[i];
-      re.lastIndex = 0;
       try {
         if (re.test(text)) return true;
       } catch (e) {}

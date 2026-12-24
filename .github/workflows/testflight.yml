@@ -30,7 +30,7 @@ concurrency:
 jobs:
   testflight:
     name: Build & Upload to TestFlight
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
 
     steps:
@@ -214,6 +214,7 @@ jobs:
       - name: Select Xcode
         run: |
           xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
 
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
