@@ -9,6 +9,7 @@ struct RobinApp: App {
     @State private var feedRefreshInterval = FeedRefreshIntervalStore()
     @State private var filterSettings = FilterSettingsStore()
     @State private var factCheckModel = FactCheckModelStore()
+    @State private var rssFeed = RssFeedStore()
 
     var body: some Scene {
         WindowGroup {
@@ -19,6 +20,7 @@ struct RobinApp: App {
                 .environment(feedRefreshInterval)
                 .environment(filterSettings)
                 .environment(factCheckModel)
+                .environment(rssFeed)
                 .task {
                     factCheckModel.startRemoteConfigSync()
                 }

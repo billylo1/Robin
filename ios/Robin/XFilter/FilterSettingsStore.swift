@@ -52,6 +52,10 @@ final class FilterSettingsStore {
         defaults.removeObject(forKey: "xfilter:hideComposeButton")
     }
 
+    static func loadPersisted(from defaults: UserDefaults = .standard) -> FilterSettings {
+        load(from: defaults)
+    }
+
     private static func load(from defaults: UserDefaults) -> FilterSettings {
         let d = FilterSettings.default
         func bool(_ key: String, fallback: Bool) -> Bool {

@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import WebKit
 
 /// Settings for the WebView filter path.
 /// Text size scales the X feed only, not this sheet.
@@ -7,15 +9,21 @@ struct InfoSheet: View {
     @Environment(FeedRefreshIntervalStore.self) private var feedRefresh
     @Environment(FilterSettingsStore.self) private var filterStore
     @Environment(FactCheckModelStore.self) private var factCheckModel
+    @Environment(RssFeedStore.self) private var rssFeed
     @Environment(AppChrome.self) private var chrome
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dismiss) private var dismiss
 
     var containerSize: CGSize = .zero
+    var webView: WKWebView? = nil
     var onSignOut: () -> Void = {}
 
     @State private var keywordDraft = ""
     @State private var testFactCheckRequest: FactCheckRequest?
+    @State private var copiedRssLink = false
+    @State private var confirmCreateRss = false
+    @State private var confirmRotateRss = false
+    @State private var confirmDeleteRss = false
 
     private static let minimalTwitterURL = URL(
         string: "https://github.com/typefully/minimal-twitter"
@@ -235,6 +243,8 @@ struct InfoSheet: View {
                     }
                 }
 
+                rssFeedSection
+
                 if AppConfig.showDebugSettings {
                     Section("Performance Benchmark") {
                         let current = chrome.benchmark.latestResult ?? chrome.benchmark.baselineResult
@@ -361,11 +371,187 @@ struct InfoSheet: View {
                 )
                 .environment(factCheckModel)
             }
+            .task {
+                await rssFeed.syncStatusIfActive()
+            }
+            .alert("Create Following RSS Feed?", isPresented: $confirmCreateRss) {
+                Button("Create Feed") {
+                    Task {
+                        await rssFeed.createFeed(
+                            filterSettings: filterStore.settings,
+                            webView: webView
+                        )
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Robin will encrypt and store your X session on its server so any RSS reader can fetch your Following feed even while Robin is closed. You can delete it at any time.")
+            }
+            .alert("Reset RSS Link?", isPresented: $confirmRotateRss) {
+                Button("Reset Link", role: .destructive) {
+                    Task {
+                        await rssFeed.rotateLink()
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Your current RSS link will stop working immediately and a new private link will be generated.")
+            }
+            .alert("Delete Following RSS Feed?", isPresented: $confirmDeleteRss) {
+                Button("Delete", role: .destructive) {
+                    Task {
+                        await rssFeed.deleteFeed()
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This permanently deletes your encrypted X session and disables your RSS link.")
+            }
         }
         .modifier(WindowScaledSheetSizingModifier(
             containerSize: containerSize,
             isRegularOrMac: ProcessInfo.processInfo.isiOSAppOnMac || horizontalSizeClass == .regular
         ))
+    }
+
+    @ViewBuilder
+    private var rssFeedSection: some View {
+        Section {
+            if let feedUrl = rssFeed.feedUrl, rssFeed.isActive {
+                HStack {
+                    Text("Status")
+                    Spacer()
+                    if rssFeed.status == "expired" {
+                        Text("Session expired")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.orange)
+                    } else {
+                        Text("Active")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.green)
+                    }
+                }
+
+                if let fetched = rssFeed.lastFetchedAt {
+                    HStack {
+                        Text("Last synced")
+                        Spacer()
+                        Text(fetched, style: .relative)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(feedUrl)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+
+                    HStack(spacing: 12) {
+                        Button {
+                            UIPasteboard.general.string = feedUrl
+                            copiedRssLink = true
+                            Task {
+                                try? await Task.sleep(for: .seconds(2))
+                                copiedRssLink = false
+                            }
+                        } label: {
+                            Label(
+                                copiedRssLink ? "Copied" : "Copy Link",
+                                systemImage: copiedRssLink ? "checkmark" : "doc.on.doc"
+                            )
+                            .font(.subheadline)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        if let shareURL = URL(string: feedUrl) {
+                            ShareLink(item: shareURL) {
+                                Label("Share", systemImage: "square.and.arrow.up")
+                                    .font(.subheadline)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+
+                Toggle(
+                    "Include reposts",
+                    isOn: Binding(
+                        get: { rssFeed.includeReposts },
+                        set: { rssFeed.setIncludeReposts($0, filterSettings: filterStore.settings) }
+                    )
+                )
+
+                Toggle(
+                    "Include replies",
+                    isOn: Binding(
+                        get: { rssFeed.includeReplies },
+                        set: { rssFeed.setIncludeReplies($0, filterSettings: filterStore.settings) }
+                    )
+                )
+
+                Button {
+                    Task {
+                        await rssFeed.refreshSession(
+                            filterSettings: filterStore.settings,
+                            webView: webView
+                        )
+                    }
+                } label: {
+                    HStack {
+                        Text("Refresh Session")
+                        if rssFeed.isBusy {
+                            Spacer()
+                            ProgressView()
+                        }
+                    }
+                }
+                .disabled(rssFeed.isBusy)
+
+                Button("Reset Link") {
+                    confirmRotateRss = true
+                }
+                .disabled(rssFeed.isBusy)
+
+                Button("Delete RSS Feed", role: .destructive) {
+                    confirmDeleteRss = true
+                }
+                .disabled(rssFeed.isBusy)
+            } else {
+                Button {
+                    confirmCreateRss = true
+                } label: {
+                    HStack {
+                        Text("Create RSS Feed")
+                        if rssFeed.isBusy {
+                            Spacer()
+                            ProgressView()
+                        }
+                    }
+                }
+                .disabled(rssFeed.isBusy)
+            }
+
+            if let error = rssFeed.errorMessage, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        } header: {
+            Text("Following RSS Feed")
+        } footer: {
+            if rssFeed.isActive {
+                Text("Paste this private link into any RSS reader — no login or open app required. Your Robin keyword, language, and live-content filters apply automatically. Treat this URL as secret.")
+            } else {
+                Text("Generate a private RSS 2.0 link for your reverse-chronological Following feed that works in any RSS reader without opening Robin.")
+            }
+        }
     }
 
     /// Consistent row height across all settings rows.

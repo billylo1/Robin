@@ -1,5 +1,7 @@
 package org.evergreenlabs.robin.ui
 
+import android.content.Intent
+import android.webkit.WebView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,11 +15,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,17 +51,23 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.RemoveCircle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.evergreenlabs.robin.AppConfig
 import org.evergreenlabs.robin.AppGraph
@@ -76,6 +87,7 @@ import org.evergreenlabs.robin.xfilter.HomeFeedMode
 @Composable
 fun InfoSheet(
     onDismiss: () -> Unit,
+    webView: WebView? = null,
     onSignOut: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -136,6 +148,10 @@ fun InfoSheet(
             HideKeywordsSection()
             Spacer(modifier = Modifier.height(16.dp))
             FeedLanguagesSection()
+            Spacer(modifier = Modifier.height(16.dp))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(12.dp))
+            FollowingRssFeedSection(webView = webView)
             Spacer(modifier = Modifier.height(16.dp))
             if (AppConfig.showDebugSettings) {
                 HorizontalDivider()
@@ -1081,5 +1097,319 @@ private fun PerformanceBenchmarkSection() {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FollowingRssFeedSection(webView: WebView?) {
+    val rssStore = AppGraph.rssFeed
+    val rssState by rssStore.state.collectAsStateWithLifecycle()
+    val filterSettings by AppGraph.filterSettings.settings.collectAsStateWithLifecycle(
+        initialValue = FilterSettings.Default,
+    )
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+
+    var copied by remember { mutableStateOf(false) }
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var showRotateDialog by remember { mutableStateOf(false) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        rssStore.syncStatusIfActive()
+    }
+
+    Text(
+        text = stringResource(R.string.rss_feed_title),
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    Spacer(modifier = Modifier.height(8.dp))
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            val feedUrl = rssState.feedUrl
+            if (rssState.isActive && feedUrl != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.rss_feed_status_label),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    val isExpired = rssState.status == "expired"
+                    Text(
+                        text = stringResource(
+                            if (isExpired) R.string.rss_feed_status_expired else R.string.rss_feed_status_active,
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isExpired) MaterialTheme.colorScheme.error else OptimalGreen,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                SelectionContainer {
+                    Text(
+                        text = feedUrl,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(feedUrl))
+                            copied = true
+                            scope.launch {
+                                delay(2000L)
+                                copied = false
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                if (copied) R.string.rss_feed_copied else R.string.rss_feed_copy_link,
+                            ),
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, feedUrl)
+                                putExtra(Intent.EXTRA_SUBJECT, "Following RSS Feed")
+                            }
+                            context.startActivity(Intent.createChooser(sendIntent, null))
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(stringResource(R.string.rss_feed_share))
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                HorizontalDivider()
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = SettingsRowMinHeight),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.rss_feed_include_reposts),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Switch(
+                        checked = rssState.includeReposts,
+                        onCheckedChange = { rssStore.setIncludeReposts(it, filterSettings) },
+                        colors = SwitchDefaults.colors(),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = SettingsRowMinHeight),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.rss_feed_include_replies),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Switch(
+                        checked = rssState.includeReplies,
+                        onCheckedChange = { rssStore.setIncludeReplies(it, filterSettings) },
+                        colors = SwitchDefaults.colors(),
+                    )
+                }
+
+                HorizontalDivider()
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = {
+                            scope.launch { rssStore.refreshSession(filterSettings, webView) }
+                        },
+                        enabled = !rssState.isBusy,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        if (rssState.isBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .width(16.dp)
+                                    .height(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
+                        Text(stringResource(R.string.rss_feed_refresh_session))
+                    }
+
+                    OutlinedButton(
+                        onClick = { showRotateDialog = true },
+                        enabled = !rssState.isBusy,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(stringResource(R.string.rss_feed_reset_link))
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                TextButton(
+                    onClick = { showDeleteDialog = true },
+                    enabled = !rssState.isBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.rss_feed_delete),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            } else {
+                Button(
+                    onClick = { showCreateDialog = true },
+                    enabled = !rssState.isBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (rssState.isBusy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .width(16.dp)
+                                .height(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(stringResource(R.string.rss_feed_create))
+                }
+            }
+
+            rssState.errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+        text = stringResource(
+            if (rssState.isActive) R.string.rss_feed_active_footer else R.string.rss_feed_description,
+        ),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    if (showCreateDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateDialog = false },
+            title = { Text(stringResource(R.string.rss_feed_create_title)) },
+            text = { Text(stringResource(R.string.rss_feed_create_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showCreateDialog = false
+                        scope.launch { rssStore.createFeed(filterSettings, webView) }
+                    },
+                ) {
+                    Text(stringResource(R.string.rss_feed_create_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateDialog = false }) {
+                    Text(stringResource(R.string.rss_feed_cancel))
+                }
+            },
+        )
+    }
+
+    if (showRotateDialog) {
+        AlertDialog(
+            onDismissRequest = { showRotateDialog = false },
+            title = { Text(stringResource(R.string.rss_feed_reset_title)) },
+            text = { Text(stringResource(R.string.rss_feed_reset_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRotateDialog = false
+                        scope.launch { rssStore.rotateLink() }
+                    },
+                ) {
+                    Text(
+                        text = stringResource(R.string.rss_feed_reset_link),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRotateDialog = false }) {
+                    Text(stringResource(R.string.rss_feed_cancel))
+                }
+            },
+        )
+    }
+
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            title = { Text(stringResource(R.string.rss_feed_delete_title)) },
+            text = { Text(stringResource(R.string.rss_feed_delete_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteDialog = false
+                        scope.launch { rssStore.deleteFeed() }
+                    },
+                ) {
+                    Text(
+                        text = stringResource(R.string.rss_feed_delete),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) {
+                    Text(stringResource(R.string.rss_feed_cancel))
+                }
+            },
+        )
     }
 }

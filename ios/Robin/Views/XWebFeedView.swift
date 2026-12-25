@@ -29,6 +29,14 @@ private func openInAppBrowser(_ url: URL, from webView: WKWebView?) {
 
 private let xHomeURL = URL(string: "https://x.com/home")!
 
+#if DEBUG
+private let robinProcessLaunchTime = CACurrentMediaTime()
+private func robinBootLog(_ msg: String) {
+    let ms = Int((CACurrentMediaTime() - robinProcessLaunchTime) * 1000)
+    NSLog("RobinBootTrace [+%dms] %@", ms, msg)
+}
+#endif
+
 /// Home / Following timeline — native back should not return to login from here.
 private func isFeedHome(_ url: URL?) -> Bool {
     guard let url else { return false }
@@ -146,6 +154,7 @@ struct XWebFeedView: View {
     @Environment(FontScaleStore.self) private var fontScale
     @Environment(FeedRefreshIntervalStore.self) private var feedRefresh
     @Environment(FactCheckModelStore.self) private var factCheckModel
+    @Environment(RssFeedStore.self) private var rssFeed
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
 
@@ -198,8 +207,10 @@ struct XWebFeedView: View {
     private static let robinRed = Color(red: 0xD9 / 255, green: 0x48 / 255, blue: 0x1C / 255)
     /// Matches Android `RobinRedLight` — readable on dark header chrome.
     private static let robinRedLight = Color(red: 0xFF / 255, green: 0x6B / 255, blue: 0x45 / 255)
-    /// Slightly longer than filter-core's 5s hard reveal.
+    /// Slightly longer than filter-core's 5s hard reveal (counted from didCommit).
     private static let bootCoverTimeoutNs: UInt64 = 5_500_000_000
+    /// Initial cold-start cap before didCommit arrives (WebKit process boot + TLS + HTML).
+    private static let coldBootCoverTimeoutNs: UInt64 = 8_500_000_000
 
     private var headerAccent: Color {
         colorScheme == .dark ? Self.robinRedLight : Self.robinRed
@@ -279,6 +290,11 @@ struct XWebFeedView: View {
                     onInteract: noteUserInteraction,
                     onWelcomeRetry: retryWelcomeLoad,
                     onCleanBoot: { welcomeAutoRetryCount = 0 },
+                    onHomeCommit: {
+                        if showBootCover {
+                            armBootCoverTimeout(timeoutNs: Self.bootCoverTimeoutNs)
+                        }
+                    },
                     onFactCheck: handleFactCheckRequest,
                     onQualityStatus: { active, count, revealed in
                         qualityFilterActive = active
@@ -342,7 +358,7 @@ struct XWebFeedView: View {
                         .accessibilityLabel("Preparing feed")
                 }
             }
-            .animation(.easeInOut(duration: 0.2), value: showBootCover)
+            .animation(.easeInOut(duration: 0.12), value: showBootCover)
         }
         .animation(.easeInOut(duration: 0.15), value: showScrollTop)
         .onGeometryChange(for: CGSize.self) { proxy in
@@ -358,8 +374,10 @@ struct XWebFeedView: View {
         )) {
             InfoSheet(
                 containerSize: windowSize,
+                webView: webView,
                 onSignOut: {
                     Analytics.track("sign_out")
+                    rssFeed.revokeOnSignOut()
                     cancelWarmReloadTask()
                     cancelWelcomeRetryTask()
                     welcomeAutoRetryCount = 0
@@ -372,6 +390,7 @@ struct XWebFeedView: View {
             .environment(feedRefresh)
             .environment(filterStore)
             .environment(factCheckModel)
+            .environment(rssFeed)
             .presentationBackground(.background)
         }
         .sheet(item: $activeFactCheck) { req in
@@ -393,13 +412,14 @@ struct XWebFeedView: View {
                     await FeedQualityService.shared.clearTweetCache()
                 }
             }
+            rssFeed.syncFiltersIfActive(newSettings)
             guard let webView else { return }
             updateUserScripts(webView: webView, settings: newSettings, fontScale: fontScale.scale)
             XFilterInjector.applySettingsOnly(
                 to: webView,
                 settings: newSettings,
                 fontScale: fontScale.scale,
-                resetPickedTab: oldSettings.forceFollowing != newSettings.forceFollowing
+                resetPickedTab: oldSettings.homeFeedMode != newSettings.homeFeedMode
             )
         }
         .onChange(of: fontScale.scale) { _, newScale in
@@ -450,11 +470,11 @@ struct XWebFeedView: View {
                 flushPendingFeedSettingsReloadIfNeeded()
             }
             guard show else { return }
-            armBootCoverTimeout()
+            armBootCoverTimeout(timeoutNs: Self.coldBootCoverTimeoutNs)
         }
         .onAppear {
             if showBootCover {
-                armBootCoverTimeout()
+                armBootCoverTimeout(timeoutNs: Self.coldBootCoverTimeoutNs)
             }
             startNearTopPollIfNeeded()
         }
@@ -857,12 +877,21 @@ struct XWebFeedView: View {
         return true
     }
 
-    private func armBootCoverTimeout() {
+    private func armBootCoverTimeout(timeoutNs: UInt64 = bootCoverTimeoutNs) {
         bootCoverTimeoutTask?.cancel()
         bootCoverTimeoutTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: Self.bootCoverTimeoutNs)
+            try? await Task.sleep(nanoseconds: timeoutNs)
             guard !Task.isCancelled else { return }
             if showBootCover {
+                #if DEBUG
+                robinBootLog("bootCoverTimeout fired (\(timeoutNs / 1_000_000)ms)!")
+                #endif
+                // Always lift the CSS boot gate before dropping the native cover so
+                // a timeout never exposes a blank hidden page or leaking chrome bar.
+                webView?.evaluateJavaScript(
+                    "window.__ROBIN_REVEAL_BOOT__ && window.__ROBIN_REVEAL_BOOT__();",
+                    completionHandler: nil
+                )
                 showBootCover = false
                 XFilterBundleStore.shared.recordBootFailure()
             }
@@ -983,7 +1012,7 @@ struct XWebFeedView: View {
             WKUserScript(
                 source: XWebFeedView.scrollProbeJS,
                 injectionTime: .atDocumentEnd,
-                forMainFrameOnly: false
+                forMainFrameOnly: true
             )
         )
     }
@@ -1037,6 +1066,192 @@ struct XWebFeedView: View {
     }
 }
 
+// MARK: - Cold-start WKWebView preloader
+
+/// Weak-forwarding bridge so preloaded WKWebView message handlers can be
+/// re-targeted to `XWebViewCoordinator` without removing/re-adding handlers
+/// or creating retain cycles. Buffers any messages arriving before attachment.
+@MainActor
+private final class ScriptMessageProxy: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    private var buffered: [(WKUserContentController, WKScriptMessage)] = []
+
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) {
+        if let target {
+            target.userContentController(userContentController, didReceive: message)
+        } else {
+            buffered.append((userContentController, message))
+        }
+    }
+
+    func attach(_ handler: WKScriptMessageHandler) {
+        target = handler
+        guard !buffered.isEmpty else { return }
+        let pending = buffered
+        buffered.removeAll()
+        for (ucc, msg) in pending {
+            handler.userContentController(ucc, didReceive: msg)
+        }
+    }
+}
+
+/// Spins up `WKWebView` (WebContent/Networking XPC processes) and kicks off
+/// `https://x.com/home` during `AppDelegate.didFinishLaunchingWithOptions` so
+/// process boot + TLS + HTML download overlap with SDK init and SwiftUI layout.
+@MainActor
+final class XWebViewPreloader: NSObject, WKNavigationDelegate {
+    static let shared = XWebViewPreloader()
+
+    static let messageHandlerNames = [
+        "mtScroll",
+        "mtBoot",
+        "mtRetry",
+        "mtInteract",
+        "robinFactCheck",
+        "robinFeedFilter",
+        "robinFeedQualityStatus",
+        "robinSentry",
+    ]
+
+    private var webView: WKWebView?
+    private var messageProxy: ScriptMessageProxy?
+    private var settings: FilterSettings?
+    private var fontScale: Double = FontScale.defaultValue
+    private var sawProvisional = false
+    private var sawCommit = false
+    private var sawFinish = false
+    private var pendingMainFrameURL: URL?
+
+    func warmUp() {
+        guard webView == nil else { return }
+        let initialSettings = FilterSettingsStore.loadPersisted()
+        let storedScale = UserDefaults.standard.object(forKey: FontScale.storageKey) as? Double
+        let initialScale = FontScale.clamp(storedScale ?? FontScale.defaultValue)
+
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        config.defaultWebpagePreferences.allowsContentJavaScript = true
+        config.defaultWebpagePreferences.preferredContentMode = .mobile
+        config.allowsInlineMediaPlayback = true
+
+        let proxy = ScriptMessageProxy()
+        config.userContentController.addUserScript(
+            XFilterInjector.makeUserScript(
+                settings: initialSettings,
+                fontScale: initialScale
+            )
+        )
+        for name in Self.messageHandlerNames {
+            config.userContentController.add(proxy, name: name)
+        }
+        config.userContentController.addUserScript(
+            WKUserScript(
+                source: XWebFeedView.scrollProbeJS,
+                injectionTime: .atDocumentEnd,
+                forMainFrameOnly: true
+            )
+        )
+
+        let wv = WKWebView(frame: .zero, configuration: config)
+        wv.isOpaque = false
+        wv.backgroundColor = .systemBackground
+        wv.scrollView.backgroundColor = .systemBackground
+        wv.navigationDelegate = self
+        wv.allowsBackForwardNavigationGestures = true
+        wv.allowsLinkPreview = false
+        wv.scrollView.contentInsetAdjustmentBehavior = .automatic
+        wv.customUserAgent = XWebViewRepresentable.mobileSafariUserAgent
+        if #available(iOS 16.4, *) {
+            wv.isInspectable = true
+        }
+
+        self.webView = wv
+        self.messageProxy = proxy
+        self.settings = initialSettings
+        self.fontScale = initialScale
+        self.pendingMainFrameURL = xHomeURL
+        #if DEBUG
+        robinBootLog("XWebViewPreloader.warmUp calling wv.load(xHomeURL)")
+        #endif
+        wv.load(URLRequest(url: xHomeURL))
+    }
+
+    fileprivate struct AdoptedWebView {
+        let webView: WKWebView
+        let settings: FilterSettings
+        let fontScale: Double
+        let sawCommit: Bool
+        let sawFinish: Bool
+        let pendingMainFrameURL: URL?
+        let proxy: ScriptMessageProxy
+    }
+
+    fileprivate func takeWebView() -> AdoptedWebView? {
+        guard let wv = webView, let proxy = messageProxy, let settings else { return nil }
+        let adopted = AdoptedWebView(
+            webView: wv,
+            settings: settings,
+            fontScale: fontScale,
+            sawCommit: sawCommit,
+            sawFinish: sawFinish,
+            pendingMainFrameURL: pendingMainFrameURL,
+            proxy: proxy
+        )
+        webView = nil
+        messageProxy = nil
+        self.settings = nil
+        sawProvisional = false
+        sawCommit = false
+        sawFinish = false
+        pendingMainFrameURL = nil
+        return adopted
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        preferences: WKWebpagePreferences,
+        decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
+    ) {
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.allow, preferences)
+            return
+        }
+        let host = url.host?.lowercased() ?? ""
+        let isX = host == "x.com" || host.hasSuffix(".x.com")
+            || host == "twitter.com" || host.hasSuffix(".twitter.com")
+        preferences.preferredContentMode = isX ? .mobile : .recommended
+        if navigationAction.targetFrame?.isMainFrame == true {
+            pendingMainFrameURL = url
+        }
+        decisionHandler(.allow, preferences)
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        sawProvisional = true
+        #if DEBUG
+        robinBootLog("preloader didStartProvisionalNavigation url=\(webView.url?.absoluteString ?? "nil")")
+        #endif
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        sawCommit = true
+        #if DEBUG
+        robinBootLog("preloader didCommit url=\(webView.url?.absoluteString ?? "nil")")
+        #endif
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        sawFinish = true
+        #if DEBUG
+        robinBootLog("preloader didFinish url=\(webView.url?.absoluteString ?? "nil")")
+        #endif
+    }
+}
+
 // MARK: - WKWebView bridge
 
 private struct XWebViewRepresentable: UIViewRepresentable {
@@ -1056,6 +1271,7 @@ private struct XWebViewRepresentable: UIViewRepresentable {
     var onInteract: () -> Void
     var onWelcomeRetry: () -> Bool
     var onCleanBoot: () -> Void
+    var onHomeCommit: () -> Void
     var onFactCheck: (FactCheckRequest) -> Void
     var onQualityStatus: (Bool, Int, Bool) -> Void
     var onRightEdgeSwipeChange: (CGFloat, Bool) -> Void
@@ -1072,6 +1288,7 @@ private struct XWebViewRepresentable: UIViewRepresentable {
             onInteract: onInteract,
             onWelcomeRetry: onWelcomeRetry,
             onCleanBoot: onCleanBoot,
+            onHomeCommit: onHomeCommit,
             onFactCheck: onFactCheck,
             onQualityStatus: onQualityStatus,
             onRightEdgeSwipeChange: onRightEdgeSwipeChange
@@ -1079,68 +1296,61 @@ private struct XWebViewRepresentable: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()
-        config.defaultWebpagePreferences.allowsContentJavaScript = true
-        // Prefer mobile X layout on iPhone, iPad, and Mac (Designed for iPhone/iPad).
-        config.defaultWebpagePreferences.preferredContentMode = .mobile
-        config.allowsInlineMediaPlayback = true
+        let adopted = XWebViewPreloader.shared.takeWebView()
+        let wv: WKWebView
+        if let adopted {
+            wv = adopted.webView
+            wv.navigationDelegate = context.coordinator
+            wv.uiDelegate = context.coordinator
+            context.coordinator.injectedSettings = adopted.settings
+            context.coordinator.injectedFontScale = adopted.fontScale
+            context.coordinator.messageProxy = adopted.proxy
+            if let pending = adopted.pendingMainFrameURL {
+                context.coordinator.seedPendingMainFrameURL(pending)
+            }
+        } else {
+            let config = WKWebViewConfiguration()
+            config.websiteDataStore = .default()
+            config.defaultWebpagePreferences.allowsContentJavaScript = true
+            // Prefer mobile X layout on iPhone, iPad, and Mac (Designed for iPhone/iPad).
+            config.defaultWebpagePreferences.preferredContentMode = .mobile
+            config.allowsInlineMediaPlayback = true
 
-        let userScript = XFilterInjector.makeUserScript(
-            settings: settings,
-            fontScale: fontScale
-        )
-        config.userContentController.addUserScript(userScript)
-        config.userContentController.add(
-            context.coordinator,
-            name: "mtScroll"
-        )
-        config.userContentController.add(
-            context.coordinator,
-            name: "mtBoot"
-        )
-        config.userContentController.add(
-            context.coordinator,
-            name: "mtRetry"
-        )
-        config.userContentController.add(
-            context.coordinator,
-            name: "mtInteract"
-        )
-        config.userContentController.add(
-            context.coordinator,
-            name: "robinFactCheck"
-        )
-        config.userContentController.add(
-            context.coordinator,
-            name: "robinFeedFilter"
-        )
-        config.userContentController.add(
-            context.coordinator,
-            name: "robinFeedQualityStatus"
-        )
-        config.userContentController.add(
-            context.coordinator,
-            name: "robinSentry"
-        )
-        config.userContentController.addUserScript(
-            WKUserScript(
-                source: XWebFeedView.scrollProbeJS,
-                injectionTime: .atDocumentEnd,
-                forMainFrameOnly: false
+            let proxy = ScriptMessageProxy()
+            let userScript = XFilterInjector.makeUserScript(
+                settings: settings,
+                fontScale: fontScale
             )
-        )
+            config.userContentController.addUserScript(userScript)
+            for name in XWebViewPreloader.messageHandlerNames {
+                config.userContentController.add(proxy, name: name)
+            }
+            config.userContentController.addUserScript(
+                WKUserScript(
+                    source: XWebFeedView.scrollProbeJS,
+                    injectionTime: .atDocumentEnd,
+                    forMainFrameOnly: true
+                )
+            )
 
-        let wv = WKWebView(frame: .zero, configuration: config)
-        wv.navigationDelegate = context.coordinator
-        wv.uiDelegate = context.coordinator
-        wv.allowsBackForwardNavigationGestures = true
-        wv.allowsLinkPreview = false
-        wv.scrollView.contentInsetAdjustmentBehavior = .automatic
-        // Force mobile Safari UA so X serves TopNavBar layout (not desktop chrome).
-        wv.customUserAgent = Self.mobileSafariUserAgent
-        if #available(iOS 16.4, *) {
-            wv.isInspectable = true
+            let created = WKWebView(frame: .zero, configuration: config)
+            created.isOpaque = false
+            created.backgroundColor = .systemBackground
+            created.scrollView.backgroundColor = .systemBackground
+            created.navigationDelegate = context.coordinator
+            created.uiDelegate = context.coordinator
+            created.allowsBackForwardNavigationGestures = true
+            created.allowsLinkPreview = false
+            created.scrollView.contentInsetAdjustmentBehavior = .automatic
+            // Force mobile Safari UA so X serves TopNavBar layout (not desktop chrome).
+            created.customUserAgent = Self.mobileSafariUserAgent
+            if #available(iOS 16.4, *) {
+                created.isInspectable = true
+            }
+            context.coordinator.injectedSettings = settings
+            context.coordinator.injectedFontScale = fontScale
+            context.coordinator.messageProxy = proxy
+            wv = created
         }
 
         let rightEdgeBack = UIScreenEdgePanGestureRecognizer(
@@ -1173,14 +1383,38 @@ private struct XWebViewRepresentable: UIViewRepresentable {
         context.coordinator.onInteract = onInteract
         context.coordinator.onWelcomeRetry = onWelcomeRetry
         context.coordinator.onCleanBoot = onCleanBoot
+        context.coordinator.onHomeCommit = onHomeCommit
         context.coordinator.onFactCheck = onFactCheck
         context.coordinator.onQualityStatus = onQualityStatus
         context.coordinator.onRightEdgeSwipeChange = onRightEdgeSwipeChange
+        context.coordinator.messageProxy?.attach(context.coordinator)
 
         DispatchQueue.main.async {
             webView = wv
         }
-        wv.load(URLRequest(url: xHomeURL))
+        if let adopted {
+            #if DEBUG
+            robinBootLog("makeUIView adopted preloaded WKWebView (sawCommit=\(adopted.sawCommit) sawFinish=\(adopted.sawFinish))")
+            #endif
+            if adopted.sawCommit {
+                context.coordinator.replayEarlyCommit(on: wv)
+            }
+            if adopted.sawFinish {
+                context.coordinator.replayEarlyFinish(on: wv)
+            }
+            if adopted.settings != settings || adopted.fontScale != fontScale {
+                XFilterInjector.applySettingsOnly(
+                    to: wv,
+                    settings: settings,
+                    fontScale: fontScale
+                )
+            }
+        } else {
+            #if DEBUG
+            robinBootLog("makeUIView calling wv.load(xHomeURL)")
+            #endif
+            wv.load(URLRequest(url: xHomeURL))
+        }
         return wv
     }
 
@@ -1191,6 +1425,7 @@ private struct XWebViewRepresentable: UIViewRepresentable {
         context.coordinator.onInteract = onInteract
         context.coordinator.onWelcomeRetry = onWelcomeRetry
         context.coordinator.onCleanBoot = onCleanBoot
+        context.coordinator.onHomeCommit = onHomeCommit
         context.coordinator.onFactCheck = onFactCheck
         context.coordinator.onQualityStatus = onQualityStatus
         context.coordinator.onRightEdgeSwipeChange = onRightEdgeSwipeChange
@@ -1219,10 +1454,14 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
     @Binding var suppressNextHomeBootCover: Bool
     var liveSettings: FilterSettings
     var liveFontScale: Double
+    var injectedSettings: FilterSettings?
+    var injectedFontScale: Double?
+    fileprivate var messageProxy: ScriptMessageProxy?
     var onScroll: (CGFloat) -> Void
     var onInteract: () -> Void
     var onWelcomeRetry: () -> Bool
     var onCleanBoot: () -> Void
+    var onHomeCommit: () -> Void
     var onFactCheck: (FactCheckRequest) -> Void
     var onQualityStatus: (Bool, Int, Bool) -> Void
     var onRightEdgeSwipeChange: (CGFloat, Bool) -> Void
@@ -1264,6 +1503,7 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
         onInteract: @escaping () -> Void,
         onWelcomeRetry: @escaping () -> Bool,
         onCleanBoot: @escaping () -> Void,
+        onHomeCommit: @escaping () -> Void,
         onFactCheck: @escaping (FactCheckRequest) -> Void,
         onQualityStatus: @escaping (Bool, Int, Bool) -> Void,
         onRightEdgeSwipeChange: @escaping (CGFloat, Bool) -> Void
@@ -1278,6 +1518,7 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
         self.onInteract = onInteract
         self.onWelcomeRetry = onWelcomeRetry
         self.onCleanBoot = onCleanBoot
+        self.onHomeCommit = onHomeCommit
         self.onFactCheck = onFactCheck
         self.onQualityStatus = onQualityStatus
         self.onRightEdgeSwipeChange = onRightEdgeSwipeChange
@@ -1461,6 +1702,9 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
     }
 
     private func revealBootCover(cleanBoot: Bool = true) {
+        #if DEBUG
+        robinBootLog("revealBootCover cleanBoot=\(cleanBoot) showBootCoverWas=\(showBootCover)")
+        #endif
         showBootCover = false
         suppressNextHomeBootCover = false
         if cleanBoot {
@@ -1489,6 +1733,25 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
                 }
             }
         }
+    }
+
+    func seedPendingMainFrameURL(_ url: URL) {
+        pendingMainFrameURL = url
+    }
+
+    func replayEarlyCommit(on webView: WKWebView) {
+        if isFeedHome(webView.url) || isFeedHome(pendingMainFrameURL) {
+            onHomeCommit()
+        }
+        noteBootNonce(on: webView)
+    }
+
+    func replayEarlyFinish(on webView: WKWebView) {
+        syncNavigationState(webView)
+        progress = 1
+        noteBootNonce(on: webView)
+        webView.evaluateJavaScript(XWebFeedView.scrollProbeJS, completionHandler: nil)
+        scheduleLayoutDiagnostics(on: webView)
     }
 
     func observe(_ webView: WKWebView) {
@@ -1681,6 +1944,9 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
         didStartProvisionalNavigation navigation: WKNavigation!
     ) {
         guard webView !== authPopupWebView else { return }
+        #if DEBUG
+        robinBootLog("didStartProvisionalNavigation url=\(webView.url?.absoluteString ?? "nil") pending=\(pendingMainFrameURL?.absoluteString ?? "nil")")
+        #endif
         // Full document loads to home re-run bootstrap; cover until mtBoot.
         // Prefer pendingMainFrameURL — webView.url is often still the prior page
         // when going back from a status URL to /home.
@@ -1697,10 +1963,21 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard webView !== authPopupWebView else { return }
+        #if DEBUG
+        robinBootLog("didCommit url=\(webView.url?.absoluteString ?? "nil")")
+        #endif
+        if isFeedHome(webView.url) || isFeedHome(pendingMainFrameURL) {
+            onHomeCommit()
+        }
         noteBootNonce(on: webView)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        #if DEBUG
+        if webView !== authPopupWebView {
+            robinBootLog("didFinish url=\(webView.url?.absoluteString ?? "nil")")
+        }
+        #endif
         syncNavigationState(webView)
         if webView !== authPopupWebView {
             progress = 1
@@ -1741,11 +2018,19 @@ final class XWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, W
                 dismissAuthPopup()
                 return
             }
-            XFilterInjector.applySettingsOnly(
-                to: webView,
-                settings: liveSettings,
-                fontScale: liveFontScale
-            )
+            // Skip redundant full-pass re-injection on initial cold boot when the
+            // document-start user script already applied identical settings/scale.
+            let alreadyMatchedAtBoot =
+                showBootCover
+                && injectedSettings == liveSettings
+                && injectedFontScale == liveFontScale
+            if !alreadyMatchedAtBoot {
+                XFilterInjector.applySettingsOnly(
+                    to: webView,
+                    settings: liveSettings,
+                    fontScale: liveFontScale
+                )
+            }
         }
     }
 

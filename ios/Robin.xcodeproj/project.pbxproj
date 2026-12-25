@@ -24,6 +24,7 @@
 		5AEA871B0B5391D42FB53441 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 16669C47865736CA9B5F3216 /* Assets.xcassets */; };
 		5D91EBCA6116C82654209223 /* FirebaseBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44157EE7A096BBAD2B20257D /* FirebaseBootstrap.swift */; };
 		68D2DBA83EDAF729DE20F8B7 /* FontScale.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0046520D77B03375F4B14BAA /* FontScale.swift */; };
+		6B2D4C711EF683DCFA50408F /* RssFeedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E18B70EC1B67078E7CEAF7E8 /* RssFeedStore.swift */; };
 		7F97042ED66B0A5D69C8E605 /* SourceCredibilityService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCBC59B87472AA779E0BD3E9 /* SourceCredibilityService.swift */; };
 		80CFCEA9A7F63F6F6F77B302 /* AppChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2338E8D46A6EFC450540C436 /* AppChrome.swift */; };
 		A3EFB175BBB679FFF946C8A1 /* InfoSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91B70D49F5E425FA5282F0B7 /* InfoSheet.swift */; };
@@ -31,6 +32,7 @@
 		A4D61B034D24CC5707CF5A36 /* XFilterBundleStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6DEDD0C1F67A8E29ADDFA2E /* XFilterBundleStore.swift */; };
 		A5DC6712F9D5226E17298E33 /* FactCheckSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 189F88C52CB4E48C67CB4E6C /* FactCheckSettings.swift */; };
 		AE0C3E98457F86C010619DE1 /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = EED10196575A368D6E851876 /* FirebaseCore */; };
+		B4F89F02A84E892E6F0CF758 /* RssFeedService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5315E5DC2B9B32FBE482030C /* RssFeedService.swift */; };
 		B9B8F2DE2CA299119539D226 /* Sentry-Dynamic in Frameworks */ = {isa = PBXBuildFile; productRef = E0201A0728C2087F15DA5118 /* Sentry-Dynamic */; };
 		BAE9920EF9D0F8FC6529FB9D /* Analytics.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBBB4B9E884DC52C547982C2 /* Analytics.swift */; };
 		C5A9B964F11F570EB7A44212 /* FactCheckResultSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = E54E8F1895D30C6A6ABFE3D8 /* FactCheckResultSheet.swift */; };
@@ -52,6 +54,7 @@
 		44157EE7A096BBAD2B20257D /* FirebaseBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirebaseBootstrap.swift; sourceTree = "<group>"; };
 		457041A2E8F752AEA6236C4D /* RobinApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RobinApp.swift; sourceTree = "<group>"; };
 		49EFEAC458C276D5FDAC0BA2 /* GoogleService-Info.plist.example */ = {isa = PBXFileReference; path = "GoogleService-Info.plist.example"; sourceTree = "<group>"; };
+		5315E5DC2B9B32FBE482030C /* RssFeedService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RssFeedService.swift; sourceTree = "<group>"; };
 		5A4A4F8D71519826FEF4FF3E /* XWebFeedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XWebFeedView.swift; sourceTree = "<group>"; };
 		5BE7893946000DB805920BB6 /* RobinRelease.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = RobinRelease.entitlements; sourceTree = "<group>"; };
 		91B70D49F5E425FA5282F0B7 /* InfoSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InfoSheet.swift; sourceTree = "<group>"; };
@@ -62,13 +65,14 @@
 		C5EC5E40723A5184B83DE4CD /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		CBBB4B9E884DC52C547982C2 /* Analytics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Analytics.swift; sourceTree = "<group>"; };
 		CCD4F2454BE18BBFB45E3C97 /* FilterSettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilterSettingsStore.swift; sourceTree = "<group>"; };
+		E18B70EC1B67078E7CEAF7E8 /* RssFeedStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RssFeedStore.swift; sourceTree = "<group>"; };
 		E54E8F1895D30C6A6ABFE3D8 /* FactCheckResultSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FactCheckResultSheet.swift; sourceTree = "<group>"; };
 		E6DEDD0C1F67A8E29ADDFA2E /* XFilterBundleStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XFilterBundleStore.swift; sourceTree = "<group>"; };
 		E75FB2F5E8DDB326576ED11A /* x-filter */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "x-filter"; path = "Robin/Resources/x-filter"; sourceTree = SOURCE_ROOT; };
 		E7DCF4F26AAD3D386F5BCCD7 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
 		F3E22E8D646E250837757F79 /* Robin.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Robin.entitlements; sourceTree = "<group>"; };
 		FB76E59A7154998AEA2DEA8E /* Robin.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Robin.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		"TEMP_7AFB3801-B521-44DB-AB7F-7E0EDEEF3FA7" /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
+		"TEMP_BB4CF7BE-A6CD-445C-B12D-6745A9CB7704" /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -103,6 +107,8 @@
 				B933C1F343BE54FC7BC50E32 /* FeedQualityService.swift */,
 				44157EE7A096BBAD2B20257D /* FirebaseBootstrap.swift */,
 				214F0C2C4EE9348738CDE6C6 /* GenerativeAIService.swift */,
+				5315E5DC2B9B32FBE482030C /* RssFeedService.swift */,
+				E18B70EC1B67078E7CEAF7E8 /* RssFeedStore.swift */,
 				BCBC59B87472AA779E0BD3E9 /* SourceCredibilityService.swift */,
 			);
 			path = Services;
@@ -186,10 +192,10 @@
 			path = Resources;
 			sourceTree = "<group>";
 		};
-		"TEMP_6F594CDA-C175-4CA7-8FB4-27974EBDDC85" /* ios */ = {
+		"TEMP_45EED131-6B23-48E5-A776-32BEA0F56E64" /* ios */ = {
 			isa = PBXGroup;
 			children = (
-				"TEMP_7AFB3801-B521-44DB-AB7F-7E0EDEEF3FA7" /* Config.xcconfig */,
+				"TEMP_BB4CF7BE-A6CD-445C-B12D-6745A9CB7704" /* Config.xcconfig */,
 			);
 			path = ios;
 			sourceTree = "<group>";
@@ -296,6 +302,8 @@
 				A3EFB175BBB679FFF946C8A1 /* InfoSheet.swift in Sources */,
 				DBA8BC5FE8ACD108076940CE /* RobinApp.swift in Sources */,
 				4EF3D8A6203B361B3B274174 /* RootView.swift in Sources */,
+				B4F89F02A84E892E6F0CF758 /* RssFeedService.swift in Sources */,
+				6B2D4C711EF683DCFA50408F /* RssFeedStore.swift in Sources */,
 				7F97042ED66B0A5D69C8E605 /* SourceCredibilityService.swift in Sources */,
 				A4D61B034D24CC5707CF5A36 /* XFilterBundleStore.swift in Sources */,
 				195CDB735C4954CF5E4F2167 /* XFilterInjector.swift in Sources */,
@@ -314,7 +322,7 @@
 				CODE_SIGN_ENTITLEMENTS = Robin/Robin.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 100;
+				CURRENT_PROJECT_VERSION = 101;
 				DEVELOPMENT_TEAM = X5J5T5UT6J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Robin/Info.plist;
@@ -322,7 +330,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.2.58;
+				MARKETING_VERSION = 0.2.60;
 				OTHER_LDFLAGS = "$(inherited) -ObjC";
 				PRODUCT_BUNDLE_IDENTIFIER = org.evergreenlabs.robin;
 				PRODUCT_NAME = Robin;
@@ -340,7 +348,7 @@
 				CODE_SIGN_ENTITLEMENTS = Robin/RobinRelease.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 100;
+				CURRENT_PROJECT_VERSION = 101;
 				DEVELOPMENT_TEAM = X5J5T5UT6J;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Robin/Info.plist;
@@ -348,7 +356,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.2.58;
+				MARKETING_VERSION = 0.2.60;
 				OTHER_LDFLAGS = "$(inherited) -ObjC";
 				PRODUCT_BUNDLE_IDENTIFIER = org.evergreenlabs.robin;
 				PRODUCT_NAME = Robin;
@@ -360,7 +368,7 @@
 		};
 		C47C3DAB46D9040153520C7E /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_7AFB3801-B521-44DB-AB7F-7E0EDEEF3FA7" /* Config.xcconfig */;
+			baseConfigurationReference = "TEMP_BB4CF7BE-A6CD-445C-B12D-6745A9CB7704" /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -418,7 +426,7 @@
 		};
 		D80246C00E14E3392654CD99 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_7AFB3801-B521-44DB-AB7F-7E0EDEEF3FA7" /* Config.xcconfig */;
+			baseConfigurationReference = "TEMP_BB4CF7BE-A6CD-445C-B12D-6745A9CB7704" /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;

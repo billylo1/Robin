@@ -6,6 +6,7 @@ import org.evergreenlabs.robin.services.BenchmarkStore
 import org.evergreenlabs.robin.services.FactCheckModelStore
 import org.evergreenlabs.robin.services.FeedRefreshIntervalStore
 import org.evergreenlabs.robin.services.FontScaleStore
+import org.evergreenlabs.robin.services.RssFeedStore
 import org.evergreenlabs.robin.xfilter.FilterSettingsStore
 import org.evergreenlabs.robin.xfilter.XFilterBundleStore
 
@@ -25,6 +26,8 @@ object AppGraph {
         private set
     lateinit var xFilterBundle: XFilterBundleStore
         private set
+    lateinit var rssFeed: RssFeedStore
+        private set
 
     val isInitialized: Boolean get() = ::chrome.isInitialized
 
@@ -38,5 +41,6 @@ object AppGraph {
         benchmark = BenchmarkStore(app)
         factCheckModel = FactCheckModelStore(app)
         xFilterBundle = XFilterBundleStore(app)
+        rssFeed = RssFeedStore(app)
     }
 }

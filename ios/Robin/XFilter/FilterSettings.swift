@@ -3,6 +3,7 @@ import Foundation
 /// Home feed mode for Settings (maps to `forceFollowing`, `hideForYouTab`, `preferLatest`).
 enum HomeFeedMode: String, CaseIterable, Identifiable, Sendable {
     case followingByTime
+    case followingPopular
     case forYou
 
     var id: String { rawValue }
@@ -10,6 +11,7 @@ enum HomeFeedMode: String, CaseIterable, Identifiable, Sendable {
     var label: String {
         switch self {
         case .followingByTime: "Following (by time)"
+        case .followingPopular: "Following (popular)"
         case .forYou: "For You"
         }
     }
@@ -125,10 +127,16 @@ struct FilterSettings: Equatable, Sendable {
         return existing + [phrase]
     }
 
+    /// True when Following should default to Popular (ranked) order.
+    var preferPopular: Bool {
+        forceFollowing && !preferLatest
+    }
+
     /// Home feed mode for Settings UI (default: Following by time).
     var homeFeedMode: HomeFeedMode {
         get {
-            !forceFollowing ? .forYou : .followingByTime
+            if !forceFollowing { return .forYou }
+            return preferLatest ? .followingByTime : .followingPopular
         }
         set {
             switch newValue {
@@ -136,6 +144,10 @@ struct FilterSettings: Equatable, Sendable {
                 forceFollowing = true
                 hideForYouTab = true
                 preferLatest = true
+            case .followingPopular:
+                forceFollowing = true
+                hideForYouTab = true
+                preferLatest = false
             case .forYou:
                 forceFollowing = false
                 hideForYouTab = false
@@ -149,7 +161,7 @@ struct FilterSettings: Equatable, Sendable {
         let keywords = hideKeywords.map(Self.jsonStringLiteral).joined(separator: ",")
         let languages = allowedLanguages.map(Self.jsonStringLiteral).joined(separator: ",")
         return """
-        {"forceFollowing":\(forceFollowing),"hideForYouTab":\(hideForYouTab),"hidePromoted":\(hidePromoted),"preferLatest":\(preferLatest),"hideWhoToFollow":\(hideWhoToFollow),"hideLiveContent":\(hideLiveContent),"hideOpenAppNags":\(hideOpenAppNags),"hidePageHeader":\(hidePageHeader),"hideKeywords":[\(keywords)],"allowedLanguages":[\(languages)],"forYouQualityFilter":"\(forYouQualityFilter.rawValue)","forYouQualityStrictness":"\(forYouQualityStrictness.rawValue)","fontScale":\(fontScale)}
+        {"forceFollowing":\(forceFollowing),"hideForYouTab":\(hideForYouTab),"hidePromoted":\(hidePromoted),"preferLatest":\(preferLatest),"preferPopular":\(preferPopular),"hideWhoToFollow":\(hideWhoToFollow),"hideLiveContent":\(hideLiveContent),"hideOpenAppNags":\(hideOpenAppNags),"hidePageHeader":\(hidePageHeader),"hideKeywords":[\(keywords)],"allowedLanguages":[\(languages)],"forYouQualityFilter":"\(forYouQualityFilter.rawValue)","forYouQualityStrictness":"\(forYouQualityStrictness.rawValue)","fontScale":\(fontScale)}
         """
     }
 

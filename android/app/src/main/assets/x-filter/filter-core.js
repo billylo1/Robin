@@ -9,7 +9,8 @@
  *   forceFollowing: boolean (default true) — true = Following, false = For You
  *   hideForYouTab: boolean (default true) — usually mirrors forceFollowing
  *   hidePromoted: boolean (default true)
- *   preferLatest: boolean (default true) — Following only (Recent vs Popular)
+ *   preferLatest: boolean (default true) — Following only (Recent order)
+ *   preferPopular: boolean (default false) — Following only (Popular order)
  *   hideWhoToFollow: boolean (default true)
  *   hideLiveContent: boolean (default true) — hide live / Spaces / broadcast promos on home
  *   hideOpenAppNags: boolean (default true)
@@ -42,9 +43,9 @@
   // Tab / sort clicks before that abort the in-flight fetch and X can commit
   // the "Welcome to X!" empty state until the next full document load.
   var homeResponseSeen = false;
-  var HOME_OP_RE = /\/graphql\/[^/]+\/(HomeLatestTimeline|HomeTimeline)\b/;
-  var QUALITY_TIMELINE_OP_RE = /\/graphql\/[^/]+\/(HomeLatestTimeline|HomeTimeline|GenericTimelineById|ListLatestTweetsTimeline|CommunityTweetsTimeline|TopicTimeline)\b/;
-  var GRAPHQL_URL_RE = /\/graphql\/[^/]+\/[A-Za-z0-9_]+/;
+  var HOME_OP_RE = /\/graphql\/[^/]+\/(HomeLatestTimeline|HomeTimeline)(?:Query)?\b/;
+  var QUALITY_TIMELINE_OP_RE = /\/graphql\/[^/]+\/(HomeLatestTimeline|HomeTimeline|GenericTimelineById|ListLatestTweetsTimeline|CommunityTweetsTimeline|TopicTimeline)(?:Query)?\b/;
+  var GRAPHQL_URL_RE = /\/graphql\/[^/]+\/[A-Za-z0-9_]*(?:Timeline|Tweet|Search|Explore|List|Community|Topic|Bookmark|Likes|Conversation|Profile|Feed)[A-Za-z0-9_]*/i;
   window.__ROBIN_QUALITY_FEED_ACTIVE__ = false;
 
   // Bounded cache of promoted tweet IDs seen in GraphQL responses so DOM
@@ -103,8 +104,12 @@
   }
   function noteHomeRequest(op, url, body) {
     var vars = null;
+    var parsedBody = null;
     try {
-      if (typeof body === "string" && body) vars = JSON.parse(body).variables;
+      if (typeof body === "string" && body) {
+        parsedBody = JSON.parse(body);
+        vars = parsedBody && parsedBody.variables;
+      }
     } catch (e) {}
     if (!vars) {
       try {
@@ -120,6 +125,25 @@
     window.__ROBIN_HOME_RANKED__ = isRanked;
     if (op === "HomeLatestTimeline") {
       window.__ROBIN_FOLLOWING_RANKED__ = isRanked;
+      if (!window.__ROBIN_GQL_CAPTURE_INSTALLED__) {
+        try {
+          var qm = /\/graphql\/([A-Za-z0-9_-]{8,64})\/(HomeLatestTimeline(?:Query)?)\b/.exec(
+            String(url || "")
+          );
+          if (qm && qm[1]) {
+            var feats = parsedBody && parsedBody.features;
+            if (!feats) {
+              var fq = /[?&]features=([^&]*)/.exec(String(url || ""));
+              if (fq) feats = JSON.parse(decodeURIComponent(fq[1]));
+            }
+            window.__ROBIN_HOME_LATEST_GQL__ = {
+              queryId: qm[1],
+              operationName: qm[2],
+              features: feats && typeof feats === "object" ? feats : null,
+            };
+          }
+        } catch (eGql) {}
+      }
     }
   }
 
@@ -405,7 +429,7 @@
     return [];
   }
 
-  function collectHomeTimelineData(op, text) {
+  function collectHomeTimelineData(op, text, preparsed) {
     try {
       var isFollowingOp = op === "HomeLatestTimeline";
       var onQualityPath = isQualityFeedPath();
@@ -423,7 +447,7 @@
           resetQualityFeedView();
         }
       }
-      var ins = extractTimelineInstructions(JSON.parse(text));
+      var ins = extractTimelineInstructions(preparsed || JSON.parse(text));
       var batch = [];
       var stats = { localHidden: [], followedExempt: 0 };
       for (var i = 0; i < ins.length; i++) {
@@ -553,16 +577,30 @@
             noteHomeRequest(xhr.__mtHomeOp, xhr.__mtHomeUrl, xhr.__mtHomeBody);
             homeResponseSeen = true;
           }
+          var parsedOut = null;
           if (
             xhr.__mtGraphQL &&
             !xhr.__mtPromotedProcessed &&
             typeof xhr.responseText === "string"
           ) {
             xhr.__mtPromotedProcessed = true;
-            processPromotedGraphQLText(xhr.responseText, shouldHidePromotedNow());
+            parsedOut = processPromotedGraphQLText(
+              xhr.responseText,
+              shouldHidePromotedNow()
+            ).parsed;
           }
           if (typeof xhr.responseText === "string" && xhr.__mtQualityOp) {
-            collectHomeTimelineData(xhr.__mtQualityOp, xhr.responseText);
+            var xhrText = xhr.responseText;
+            if (xhr.__mtQualityOp === "HomeLatestTimeline" && !parsedOut) {
+              setTimeout(function () {
+                collectHomeTimelineData(xhr.__mtQualityOp, xhrText, null);
+              }, 0);
+            } else {
+              collectHomeTimelineData(xhr.__mtQualityOp, xhrText, parsedOut);
+            }
+          }
+          if (xhr.__mtHomeOp && typeof schedule === "function") {
+            schedule();
           }
         });
       }
@@ -588,7 +626,10 @@
             noteHomeRequest(op, url, body);
           }
           if (!res || typeof res.clone !== "function") {
-            if (op) homeResponseSeen = true;
+            if (op) {
+              homeResponseSeen = true;
+              if (typeof schedule === "function") schedule();
+            }
             return res;
           }
           return res
@@ -597,9 +638,20 @@
             .then(function (txt) {
               var out = isGql
                 ? processPromotedGraphQLText(txt, shouldHidePromotedNow())
-                : { text: txt, modified: false };
-              if (qOp) collectHomeTimelineData(qOp, out.text);
-              if (op) homeResponseSeen = true;
+                : { text: txt, parsed: null, modified: false };
+              if (qOp) {
+                if (qOp === "HomeLatestTimeline" && !out.parsed) {
+                  setTimeout(function () {
+                    collectHomeTimelineData(qOp, out.text, null);
+                  }, 0);
+                } else {
+                  collectHomeTimelineData(qOp, out.text, out.parsed);
+                }
+              }
+              if (op) {
+                homeResponseSeen = true;
+                if (typeof schedule === "function") schedule();
+              }
               if (!out.modified) return res;
               if (typeof Response === "function" && res instanceof Response) {
                 var headers =
@@ -643,7 +695,10 @@
               return res;
             })
             .catch(function () {
-              if (op) homeResponseSeen = true;
+              if (op) {
+                homeResponseSeen = true;
+                if (typeof schedule === "function") schedule();
+              }
               return res;
             });
         });
@@ -656,6 +711,7 @@
     hideForYouTab: true,
     hidePromoted: true,
     preferLatest: true,
+    preferPopular: false,
     hideWhoToFollow: true,
     hideLiveContent: true,
     hideOpenAppNags: true,
@@ -1884,10 +1940,24 @@
     for (var r = 0; r < roots.length; r++) {
       var t = textOf(roots[r]);
       if (
-        (t.indexOf("popular") !== -1 || t.indexOf("人気") !== -1) &&
+        (t.indexOf("popular") !== -1 ||
+          t.indexOf("人気") !== -1 ||
+          t.indexOf("populaire") !== -1 ||
+          t.indexOf("热门") !== -1 ||
+          t.indexOf("熱門") !== -1 ||
+          t.indexOf("beliebt") !== -1 ||
+          t.indexOf("popolari") !== -1 ||
+          t.indexOf("인기") !== -1 ||
+          t.indexOf("популярн") !== -1) &&
         (t.indexOf("recent") !== -1 ||
           t.indexOf("latest") !== -1 ||
-          t.indexOf("最新") !== -1)
+          t.indexOf("最新") !== -1 ||
+          t.indexOf("新着") !== -1 ||
+          t.indexOf("時系列") !== -1 ||
+          t.indexOf("récent") !== -1 ||
+          t.indexOf("reciente") !== -1 ||
+          t.indexOf("neueste") !== -1 ||
+          t.indexOf("최신") !== -1)
       ) {
         return roots[r];
       }
@@ -1949,21 +2019,61 @@
     } catch (e2) {}
   }
 
-  var RECENT_NAMES = ["recent", "most recent", "latest", "最新", "新着", "時系列"];
+  var RECENT_NAMES = [
+    "recent",
+    "most recent",
+    "latest",
+    "最新",
+    "新着",
+    "時系列",
+    "récent",
+    "récents",
+    "reciente",
+    "recientes",
+    "neueste",
+    "최신",
+  ];
+  var POPULAR_NAMES = [
+    "popular",
+    "top",
+    "top posts",
+    "top tweets",
+    "人気",
+    "populaire",
+    "populares",
+    "热门",
+    "熱門",
+    "beliebt",
+    "popolari",
+    "인기",
+    "популярное",
+  ];
+
+  // Returns false for Following (by time / Recent), true for Following (popular),
+  // or null when Following sort order is not enforced (For You or unset).
+  function desiredFollowingRanked(settings) {
+    if (!settings || !settings.forceFollowing) return null;
+    if (settings.preferLatest) return false;
+    if (settings.preferPopular) return true;
+    return null;
+  }
 
   var lastSortClick = 0;
 
   function preferLatest() {
-    // Port of changeLatestTweets, gated on whether the requested feed is ranked.
+    // Port of changeLatestTweets, extended to enforce either Recent (unranked)
+    // or Popular (ranked) on Following based on GraphQL enableRanking ground truth.
     var settings = currentSettings();
     if (!homeResponseSeen) return;
     if (isWelcomeInterstitial()) return;
-    if (!settings.preferLatest || !isHomePath()) return;
-    // Reverse-chron sort only applies to Following, not For You.
+    if (!isHomePath()) return;
+    // Following sort order only applies to Following, not For You.
     if (!settings.forceFollowing) {
       window.__ROBIN_LATEST_OK__ = true;
       return;
     }
+    var desiredRanked = desiredFollowingRanked(settings);
+    if (desiredRanked === null) return;
     var pendingTab = activePendingReloadTab();
     if (pendingTab && !isFollowingLabel(pendingTab.label)) {
       window.__ROBIN_LATEST_OK__ = true;
@@ -1974,42 +2084,50 @@
       return;
     }
 
+    // For Popular (desiredRanked === true), require HomeLatestTimeline's own
+    // enableRanking signal so a ranked For You (HomeTimeline) response cannot
+    // falsely confirm Following Popular before Following has fetched.
     var ranked =
-      window.__ROBIN_FOLLOWING_RANKED__ !== null &&
-      window.__ROBIN_FOLLOWING_RANKED__ !== undefined
+      desiredRanked === true
         ? window.__ROBIN_FOLLOWING_RANKED__
-        : window.__ROBIN_HOME_RANKED__;
+        : window.__ROBIN_FOLLOWING_RANKED__ !== null &&
+            window.__ROBIN_FOLLOWING_RANKED__ !== undefined
+          ? window.__ROBIN_FOLLOWING_RANKED__
+          : window.__ROBIN_HOME_RANKED__;
     var sheet = findSortSheetRoot();
 
-    if (ranked === false) {
+    if (ranked === desiredRanked) {
       window.__ROBIN_LATEST_OK__ = true;
       if (sheet && window.__ROBIN_SHEET_BY_US__) dismissSortSheet(sheet);
       window.__ROBIN_SHEET_BY_US__ = false;
       return;
     }
     window.__ROBIN_LATEST_OK__ = false;
-    if (ranked !== true) return; // feed not requested yet
+    if (ranked !== !desiredRanked) return; // Following feed not requested yet
 
     var tabs = findHomeTabs();
     if (tabs.following && !isTabSelected(tabs.following)) return;
 
     if (sheet) {
-      var recent = findChoiceRow(sheet, RECENT_NAMES);
-      if (recent) {
+      var targetRow = findChoiceRow(
+        sheet,
+        desiredRanked ? POPULAR_NAMES : RECENT_NAMES
+      );
+      if (targetRow) {
         var alreadyChecked =
-          recent.getAttribute("aria-checked") === "true" ||
-          recent.getAttribute("aria-selected") === "true" ||
-          !!(recent.querySelector && recent.querySelector("svg"));
+          targetRow.getAttribute("aria-checked") === "true" ||
+          targetRow.getAttribute("aria-selected") === "true" ||
+          !!(targetRow.querySelector && targetRow.querySelector("svg"));
         if (alreadyChecked) {
-          window.__ROBIN_FOLLOWING_RANKED__ = false;
-          window.__ROBIN_HOME_RANKED__ = false;
+          window.__ROBIN_FOLLOWING_RANKED__ = desiredRanked;
+          window.__ROBIN_HOME_RANKED__ = desiredRanked;
           window.__ROBIN_LATEST_OK__ = true;
           if (window.__ROBIN_SHEET_BY_US__) dismissSortSheet(sheet);
           window.__ROBIN_SHEET_BY_US__ = false;
           return;
         }
         try {
-          recent.click();
+          targetRow.click();
         } catch (e) {}
       }
       return;
@@ -2018,10 +2136,12 @@
     var now = Date.now();
     if (now - lastSortClick < 3000) return;
 
-    // Desktop: Timeline options / Top Tweets on → first menu item (minimal-twitter).
-    var legacy =
-      document.querySelector("div[aria-label='Timeline options']") ||
-      document.querySelector("div[aria-label='Top Tweets on']");
+    // Desktop: Timeline options / Top Tweets on / Latest Tweets on → first menu item.
+    var legacy = desiredRanked
+      ? document.querySelector("div[aria-label='Timeline options']") ||
+        document.querySelector("div[aria-label='Latest Tweets on']")
+      : document.querySelector("div[aria-label='Timeline options']") ||
+        document.querySelector("div[aria-label='Top Tweets on']");
     if (legacy) {
       lastSortClick = now;
       try {
@@ -2097,6 +2217,9 @@
     }
   }
 
+  var X_APP_STORE_HREF_RE =
+    /(?:id333903271|\/app\/x(?:\/|\?|$)|\/app\/twitter(?:\/|\?|$))/i;
+
   function hideOpenAppNags() {
     if (!currentSettings().hideOpenAppNags) return;
     var nodes = document.querySelectorAll(
@@ -2104,6 +2227,21 @@
     );
     for (var i = 0; i < nodes.length; i++) {
       var n = nodes[i];
+      var href = n.getAttribute ? n.getAttribute("href") || "" : "";
+      if (
+        href.indexOf("apps.apple.com") !== -1 &&
+        !X_APP_STORE_HREF_RE.test(href)
+      ) {
+        continue;
+      }
+      if (
+        n.closest &&
+        n.closest(
+          'article, [role="article"], [data-testid="cellInnerDiv"], [data-mt-xweb-cell="1"], [data-testid="tweetText"], [data-testid="card.wrapper"], [data-testid="quoteTweet"]'
+        )
+      ) {
+        continue;
+      }
       var text = (n.textContent || "").toLowerCase();
       if (
         text.indexOf("app") !== -1 ||
@@ -2112,7 +2250,17 @@
         text.indexOf("get") !== -1
       ) {
         var sheet = n.closest('[role="dialog"]') || n.closest("div[data-testid]");
-        if (sheet) sheet.style.setProperty("display", "none", "important");
+        if (
+          !sheet ||
+          (sheet.getAttribute && sheet.getAttribute("data-testid") === "primaryColumn") ||
+          (sheet.querySelector &&
+            sheet.querySelector(
+              'article, [role="article"], [data-testid="cellInnerDiv"], [data-mt-xweb-cell="1"], a[href*="/status/"]'
+            ))
+        ) {
+          continue;
+        }
+        sheet.style.setProperty("display", "none", "important");
       }
     }
   }
@@ -2844,7 +2992,7 @@
     return m ? m[1].toLowerCase() : "";
   }
 
-  function cellIsProtectedForScroll(cell) {
+  function cellIsProtectedForScroll(cell, statusId) {
     if (!cell || typeof cell.getBoundingClientRect !== "function") return false;
     if (cell.getAttribute && cell.getAttribute("data-mt-quality-hide") === "1") {
       return false;
@@ -2860,6 +3008,9 @@
         window.innerHeight ||
         (document.documentElement && document.documentElement.clientHeight) ||
         800;
+      if (statusId && qualityDeferredVisibleIds[statusId] && rect.top < viewportH) {
+        return true;
+      }
       var scrollY = Math.max(
         window.scrollY || 0,
         typeof currentFeedScrollY === "function" ? currentFeedScrollY() : 0
@@ -2935,7 +3086,7 @@
       return false;
     }
     var alreadyHiddenOnce = Boolean(id && qualityAppliedHiddenIds[id]);
-    if (protectScroll && !alreadyHiddenOnce && cellIsProtectedForScroll(cell)) {
+    if (protectScroll && !alreadyHiddenOnce && cellIsProtectedForScroll(cell, id)) {
       if (id) qualityDeferredVisibleIds[id] = true;
       cell.removeAttribute("data-mt-quality-revealed");
       cell.removeAttribute("data-mt-quality-label");
@@ -3446,8 +3597,7 @@
     // on X's newer mobile shell where HomeTimeline signals differ.
     var deferChrome =
       home &&
-      !!settings.forceFollowing &&
-      !!settings.preferLatest &&
+      desiredFollowingRanked(settings) !== null &&
       !window.__ROBIN_LATEST_OK__ &&
       !(bootRevealed && !findSortSheetRoot());
     if (deferChrome) root.setAttribute("data-mt-defer-feed-chrome", "1");
@@ -3958,8 +4108,7 @@
 
     var hideTabs = !!currentSettings().hidePageHeader;
     var deferFeedChrome =
-      !!currentSettings().forceFollowing &&
-      !!currentSettings().preferLatest &&
+      desiredFollowingRanked(currentSettings()) !== null &&
       !window.__ROBIN_LATEST_OK__ &&
       !(bootRevealed && !findSortSheetRoot());
 
@@ -4307,6 +4456,11 @@
   }
 
   function scaleCssTextMetrics(scale) {
+    var style = document.getElementById("robin-font-scale");
+    if (scale === 1 && cssFontState.scale === 1) {
+      if (style && style.textContent) style.textContent = "";
+      return;
+    }
     var sheets = document.styleSheets;
     var count = 0;
     if (sheets) {
@@ -4327,7 +4481,6 @@
       }
     }
     var basePx = resolveBaseRootPx();
-    var style = document.getElementById("robin-font-scale");
     var host = document.head || document.documentElement;
     var needsMove =
       !!style &&
@@ -4450,8 +4603,13 @@
     var label = tabNodeLabel(t);
     lastSelectedHomeTabLabel = label;
     var followingPicked = isFollowingLabel(label);
-    if (followingPicked && window.__ROBIN_FOLLOWING_RANKED__ === false) {
-      window.__ROBIN_HOME_RANKED__ = false;
+    var desiredRanked = desiredFollowingRanked(currentSettings());
+    if (
+      followingPicked &&
+      desiredRanked !== null &&
+      window.__ROBIN_FOLLOWING_RANKED__ === desiredRanked
+    ) {
+      window.__ROBIN_HOME_RANKED__ = desiredRanked;
       window.__ROBIN_LATEST_OK__ = true;
     }
     resetQualityFeedView();
@@ -4720,12 +4878,16 @@
               typeof navigator.onLine === "boolean"
                 ? navigator.onLine
                 : null,
-            hasPrimaryColumn: !!document.querySelector(
-              '[data-testid="primaryColumn"]'
+            hasPrimaryColumn: !!(
+              document.querySelector('[data-testid="primaryColumn"]') ||
+              document.querySelector("main")
             ),
             hasFeedContent:
               typeof hasFeedContent === "function" ? hasFeedContent() : false,
-            hasTweets: !!document.querySelector('article[data-testid="tweet"]'),
+            hasTweets:
+              typeof hasRenderedTweet === "function"
+                ? hasRenderedTweet()
+                : !!document.querySelector('article[data-testid="tweet"]'),
             hasEmptyState: !!document.querySelector('[data-testid="emptyState"]'),
             hasErrorDetail: !!document.querySelector('[data-testid="error-detail"]'),
             hasProgressBar: isFeedLoading(),
@@ -4789,6 +4951,14 @@
     if (bootRevealed) return;
     bootRevealed = true;
     bootReadyAt = Date.now();
+    // Apply chrome hiding, full-width expansion, and font scale BEFORE
+    // unhiding body and notifying the native host so the first visible frame
+    // is already settled with zero post-reveal flash or jump.
+    syncPageHeaderFlags();
+    hidePageHeaderFallback();
+    hideComposeButtonFallback();
+    hideOpenAppNags();
+    applyFontScale();
     var root = document.documentElement;
     if (root) root.setAttribute("data-mt-boot-ready", "1");
     if (typeof performance !== "undefined" && performance.mark) {
@@ -4802,8 +4972,6 @@
       } catch (e) {}
     }
     notifyBootReady();
-    syncPageHeaderFlags();
-    hidePageHeaderFallback();
     updateCaughtUpMarker();
     trackViewedPosts();
   }
@@ -4967,7 +5135,7 @@
    */
   function isWelcomeInterstitial() {
     if (!isHomePath()) return false;
-    if (document.querySelector('article[data-testid="tweet"]')) return false;
+    if (hasRenderedTweet()) return false;
     if (hasLoginCta()) return false;
 
     var nodes = document.querySelectorAll(
@@ -5048,12 +5216,18 @@
     }
   }
 
+  var tickWelcomeCache = null;
+  function cachedIsWelcomeInterstitial() {
+    if (tickWelcomeCache !== null) return tickWelcomeCache;
+    return isWelcomeInterstitial();
+  }
+
   function maybeRetryWelcome(forceNow) {
     if (welcomeRetrySent || !isHomePath()) {
       clearWelcomeRetryTimer();
       return;
     }
-    if (!isWelcomeInterstitial()) {
+    if (!cachedIsWelcomeInterstitial()) {
       welcomeSeenAt = 0;
       clearWelcomeRetryTimer();
       return;
@@ -5075,11 +5249,36 @@
     notifyWelcomeRetry();
   }
 
-  function hasFeedContent() {
+  function hasRenderedTweet() {
     if (document.querySelector('article[data-testid="tweet"]')) return true;
+    var scope =
+      document.querySelector('[data-testid="primaryColumn"]') ||
+      document.querySelector("main") ||
+      document;
+    var articles = scope.querySelectorAll('article, [role="article"]');
+    for (var i = 0; i < articles.length; i++) {
+      var art = articles[i];
+      if (isExcludedChromeNode(art)) continue;
+      if (looksLikeTweetContainer(art)) return true;
+    }
+    return false;
+  }
+
+  function hasFeedContent() {
+    if (hasRenderedTweet()) return true;
     if (document.querySelector('[data-testid="error-detail"]')) return true;
-    if (isWelcomeInterstitial()) return false;
+    if (cachedIsWelcomeInterstitial()) return false;
     return !!document.querySelector('[data-testid="emptyState"]');
+  }
+
+  var bootAfterLatestTimer = null;
+  function scheduleBootAfterLatestCheck() {
+    if (bootRevealed || bootAfterLatestTimer || !bootLatestOkAt) return;
+    var remaining = BOOT_AFTER_LATEST_MS - (Date.now() - bootLatestOkAt);
+    bootAfterLatestTimer = setTimeout(function () {
+      bootAfterLatestTimer = null;
+      maybeRevealBoot();
+    }, Math.max(20, remaining + 20));
   }
 
   function isHomeTabSettled() {
@@ -5111,7 +5310,7 @@
     // Hard timeout still reveals a real empty account. A welcome retry's
     // stale mtBoot is ignored by the host via bootNonce.
     if (elapsed >= BOOT_HARD_MS) {
-      if (isHomePath() && isWelcomeInterstitial()) {
+      if (isHomePath() && cachedIsWelcomeInterstitial()) {
         if (!welcomeRetrySent) maybeRetryWelcome(true);
         if (elapsed < BOOT_HARD_MS + 2000) {
           if (!welcomeHardFallbackScheduled) {
@@ -5127,7 +5326,7 @@
         !isAuthOrOnboardingPath() &&
         !hasFeedContent() &&
         !hasLoginCta() &&
-        !isWelcomeInterstitial() &&
+        !cachedIsWelcomeInterstitial() &&
         !isFeedLoading()
       ) {
         var tabs = typeof findHomeTabs === "function" ? findHomeTabs() : {};
@@ -5142,22 +5341,20 @@
       }
       return true;
     }
-    if (welcomeRetrySent || isWelcomeInterstitial()) return false;
+    if (welcomeRetrySent || cachedIsWelcomeInterstitial()) return false;
     if (!isHomePath()) return true;
     if (hasLoginCta()) return true;
 
     var settings = currentSettings();
     if (window.__ROBIN_SHEET_BY_US__ && findSortSheetRoot()) return false;
 
-    if (
-      settings.forceFollowing &&
-      settings.preferLatest &&
-      !window.__ROBIN_LATEST_OK__
-    ) {
+    var wantsFollowingSort = desiredFollowingRanked(settings) !== null;
+    if (wantsFollowingSort && !window.__ROBIN_LATEST_OK__) {
       return false;
     }
     if (window.__ROBIN_LATEST_OK__ && !bootLatestOkAt) {
       bootLatestOkAt = Date.now();
+      scheduleBootAfterLatestCheck();
     }
 
     if (!isHomeTabSettled()) return false;
@@ -5169,7 +5366,7 @@
     ) {
       return true;
     }
-    if (!settings.preferLatest && elapsed >= BOOT_FOLLOWING_SETTLE_MS) {
+    if (!wantsFollowingSort && elapsed >= BOOT_FOLLOWING_SETTLE_MS) {
       return hasFeedContent() || elapsed >= 2500;
     }
     return false;
@@ -5332,7 +5529,7 @@
   function trackViewedPosts() {
     if (!isHomePath() || !isFollowingFeedActive()) return;
     var settings = currentSettings();
-    if (!settings.forceFollowing) return;
+    if (!settings.forceFollowing || !settings.preferLatest) return;
 
     var topVisibleArticle = null;
     if (typeof document.elementFromPoint === "function") {
@@ -5441,7 +5638,7 @@
       return;
     }
     var settings = currentSettings();
-    if (!settings.forceFollowing) {
+    if (!settings.forceFollowing || !settings.preferLatest) {
       removeCaughtUpMarker();
       return;
     }
@@ -5804,7 +6001,7 @@
       ) {
         return true;
       }
-      if (prev.qualityDeferred && !cellIsProtectedForScroll(cell)) {
+      if (prev.qualityDeferred && !cellIsProtectedForScroll(cell, prev.id)) {
         return true;
       }
       if (prev.adSig !== currentCellAdSig(prev.id, settings)) {
@@ -6043,6 +6240,8 @@
   }
 
   function tick() {
+    tickWelcomeCache = null;
+    try {
     syncPageHeaderFlags();
     applyFontScale();
     restoreReloadHomeTab();
@@ -6050,10 +6249,11 @@
     forceForYou();
     hideForYouTab();
     preferLatest();
-    reapplyInlineFactCheckBadges();
+    if (bootRevealed) reapplyInlineFactCheckBadges();
 
     var settings = currentSettings();
     var qualityActive = isQualityFeedActive(settings);
+    var preBootHydrating = !bootRevealed && !needsFullPass && isHomePath() && !hasRenderedTweet();
 
     if (needsFullPass) {
       needsFullPass = false;
@@ -6078,6 +6278,12 @@
         trackViewedPosts();
         updateCaughtUpMarker();
       }
+    } else if (preBootHydrating) {
+      // While the boot cover hides the page and no tweets have mounted yet,
+      // skip incremental layout-measuring chrome/compose/cell scans so X's
+      // React hydration and GraphQL fetch get 100% of the main thread.
+      pendingNodes = [];
+      pendingSeen = typeof WeakSet === "function" ? new WeakSet() : null;
     } else {
       var batch = pendingNodes;
       pendingNodes = [];
@@ -6113,17 +6319,24 @@
       hideOpenAppNags();
     }
 
-    autoClickNewPostsPill();
-    if (isHomePath() && document.querySelector('article[data-testid="tweet"]')) {
+    if (bootRevealed) autoClickNewPostsPill();
+    var hasTweetNow = isHomePath() && hasRenderedTweet();
+    if (hasTweetNow) {
       welcomeRetrySent = false;
       welcomeSeenAt = 0;
       clearWelcomeRetryTimer();
+      tickWelcomeCache = false;
+    } else {
+      tickWelcomeCache = isWelcomeInterstitial();
     }
     maybeRetryWelcome(false);
     maybeRevealBoot();
-    notePinChrome();
+    if (bootRevealed) notePinChrome();
     checkDOMHealth();
     reportQualityStatus();
+    } finally {
+      tickWelcomeCache = null;
+    }
   }
 
   var reportedTabsMissing = false;
@@ -6182,7 +6395,7 @@
 
     // Check sustained empty cells/tweets after boot revealed + 3 seconds
     if (!reportedCellsMissing && bootRevealed && now - bootReadyAt >= 3000) {
-      var hasTweet = !!document.querySelector('article[data-testid="tweet"]');
+      var hasTweet = hasRenderedTweet();
       var hasCell =
         hasTweet || !!document.querySelector('[data-testid="cellInnerDiv"]');
       var emptyOk =
@@ -7724,7 +7937,13 @@
     if (document.hidden) resetDOMHealthTimers();
     else applyFontScale();
   });
-  setTimeout(requestFullPass, 400);
-  setTimeout(requestFullPass, 1200);
+  setTimeout(function () {
+    if (bootRevealed || hasRenderedTweet()) requestFullPass();
+    else schedule();
+  }, 400);
+  setTimeout(function () {
+    if (bootRevealed || hasRenderedTweet()) requestFullPass();
+    else schedule();
+  }, 1200);
   setTimeout(maybeRevealBoot, BOOT_HARD_MS);
 })();

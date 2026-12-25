@@ -1,0 +1,11 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // All rssFeeds records contain encrypted X session credentials and are
+    // accessed exclusively via Firebase Admin SDK inside Cloud Functions.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

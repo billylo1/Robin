@@ -1,0 +1,1 @@
+Added a Following (popular) home feed option alongside Following (by time) and For You, an optional private Following RSS Feed in Settings, and faster app launch.

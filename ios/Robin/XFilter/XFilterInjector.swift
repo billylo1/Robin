@@ -40,6 +40,7 @@ enum XFilterInjector {
             // mice work. Phones/iPads use real width; Mac freezes layout at 390 —
             // see forceMobileLayoutScript. Tab forcing only clicks label-verified tabs.
             \(Self.forceMobileLayoutScript)
+            \(Self.homeLatestGqlCaptureScript)
             window.__ROBIN_SETTINGS__ = \(settingsJSON);
             // Scale text metrics deterministically via CSS (font-size + line-height)
             // and lock text-size-adjust to 100% so WebKit's TextAutosizer cannot
@@ -80,8 +81,8 @@ enum XFilterInjector {
               root.style.removeProperty('zoom');
               root.style.setProperty('-webkit-text-size-adjust', '100%', 'important');
               root.style.setProperty('text-size-adjust', '100%', 'important');
-              // Prefer Latest needs TopNavBar; defer CSS hide until filter confirms it.
-              if (home && cfg.forceFollowing && cfg.preferLatest) {
+              // Following sort (Recent or Popular) needs TopNavBar; defer CSS hide until filter confirms it.
+              if (home && cfg.forceFollowing && (cfg.preferLatest || cfg.preferPopular)) {
                 root.setAttribute('data-mt-defer-feed-chrome', '1');
               }
             }
@@ -176,6 +177,9 @@ enum XFilterInjector {
               // about (hover: none) / (pointer: coarse).
               try { return orig(query); } catch (e) { return mql(false); }
             };
+            var desiredViewport = freezeMac
+              ? ('width=' + W + ', initial-scale=1, maximum-scale=1, user-scalable=no')
+              : 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no';
             function ensureViewport() {
               var head = document.head || document.documentElement;
               if (!head) return;
@@ -183,18 +187,151 @@ enum XFilterInjector {
               if (!meta) {
                 meta = document.createElement('meta');
                 meta.setAttribute('name', 'viewport');
+                meta.setAttribute('content', desiredViewport);
                 head.appendChild(meta);
+              } else if (meta.getAttribute('content') !== desiredViewport) {
+                meta.setAttribute('content', desiredViewport);
               }
-              meta.setAttribute(
-                'content',
-                freezeMac
-                  ? ('width=' + W + ', initial-scale=1, maximum-scale=1, user-scalable=no')
-                  : 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no'
-              );
             }
             ensureViewport();
-            new MutationObserver(ensureViewport).observe(document.documentElement, {childList:true, subtree:true});
+            var vpHeadObserved = false;
+            var vpObserver = new MutationObserver(function() {
+              ensureViewport();
+              if (document.head && !vpHeadObserved) {
+                vpHeadObserved = true;
+                vpObserver.observe(document.head, { childList: true });
+              }
+            });
+            vpObserver.observe(document.documentElement, { childList: true });
+            if (document.head) {
+              vpHeadObserved = true;
+              vpObserver.observe(document.head, { childList: true });
+            }
           } catch (e) {}
+        })();
+        """
+    }
+
+    /// Captures non-secret HomeLatestTimeline GraphQL metadata (queryId, operationName,
+    /// features, static Relay variables, fieldToggles, method) independently of OTA
+    /// x-filter bundle versions so Following RSS Feed creation always sends the live
+    /// X GraphQL signature.
+    private static var homeLatestGqlCaptureScript: String {
+        """
+        (function(){
+          if (window.__ROBIN_GQL_CAPTURE_INSTALLED__) return;
+          window.__ROBIN_GQL_CAPTURE_INSTALLED__ = true;
+          var RE = /(https?:\\/\\/(?:api\\.)?(?:x|twitter)\\.com(?:\\/i\\/api)?\\/graphql|\\/i\\/api\\/graphql)\\/([A-Za-z0-9_-]{8,64})\\/(HomeLatestTimeline(?:Query)?)\\b/;
+          function cleanBooleans(obj) {
+            if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+            var out = {};
+            var n = 0;
+            var keys = Object.keys(obj);
+            for (var i = 0; i < keys.length; i++) {
+              if (typeof obj[keys[i]] === 'boolean') {
+                out[keys[i]] = obj[keys[i]];
+                n++;
+              }
+            }
+            return n > 0 ? out : null;
+          }
+          function cleanVariables(obj) {
+            if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+            var out = {};
+            var n = 0;
+            var keys = Object.keys(obj);
+            for (var i = 0; i < keys.length; i++) {
+              var k = keys[i];
+              if (k === 'cursor' || k === 'seenTweetIds' || k === 'count') continue;
+              var v = obj[k];
+              if (typeof v === 'boolean' || (typeof v === 'number' && isFinite(v)) || (typeof v === 'string' && v.length <= 64)) {
+                out[k] = v;
+                n++;
+              }
+            }
+            return n > 0 ? out : null;
+          }
+          function record(method, url, body) {
+            try {
+              var m = RE.exec(String(url || ''));
+              if (!m || !m[2] || !m[3]) return;
+              var base = m[1].indexOf('http') === 0 ? m[1] : (location.origin + m[1]);
+              var opName = m[3];
+              var feats = null;
+              var vars = null;
+              var toggles = null;
+              if (typeof body === 'string' && body) {
+                try {
+                  var pb = JSON.parse(body);
+                  if (pb && pb.features) feats = cleanBooleans(pb.features);
+                  if (pb && pb.variables) vars = cleanVariables(pb.variables);
+                  if (pb && pb.fieldToggles) toggles = cleanBooleans(pb.fieldToggles);
+                } catch (e1) {}
+              }
+              if (!feats) {
+                var fq = /[?&]features=([^&]*)/.exec(String(url || ''));
+                if (fq) {
+                  try { feats = cleanBooleans(JSON.parse(decodeURIComponent(fq[1]))); } catch (e2) {}
+                }
+              }
+              if (!vars) {
+                var vq = /[?&]variables=([^&]*)/.exec(String(url || ''));
+                if (vq) {
+                  try { vars = cleanVariables(JSON.parse(decodeURIComponent(vq[1]))); } catch (e2b) {}
+                }
+              }
+              if (!toggles) {
+                var tq = /[?&]fieldToggles=([^&]*)/.exec(String(url || ''));
+                if (tq) {
+                  try { toggles = cleanBooleans(JSON.parse(decodeURIComponent(tq[1]))); } catch (e2c) {}
+                }
+              }
+              var prev = window.__ROBIN_HOME_LATEST_GQL__;
+              var same = prev && prev.queryId === m[2];
+              var meta = {
+                queryId: m[2],
+                operationName: opName,
+                method: String(method || (same ? prev.method : null) || 'POST').toUpperCase(),
+                endpointBase: base,
+                features: feats || (same ? prev.features : null),
+                variables: vars || (same ? prev.variables : null),
+                fieldToggles: toggles || (same ? prev.fieldToggles : null)
+              };
+              window.__ROBIN_HOME_LATEST_GQL__ = meta;
+              try { localStorage.setItem('robin:homeLatestGql', JSON.stringify(meta)); } catch (e3) {}
+            } catch (e) {}
+          }
+          try {
+            var origOpen = XMLHttpRequest.prototype.open;
+            XMLHttpRequest.prototype.open = function(method, url) {
+              this.__robinGqlMethod = method;
+              this.__robinGqlUrl = url;
+              if (RE.test(String(url || ''))) record(method, url, null);
+              return origOpen.apply(this, arguments);
+            };
+            var origSend = XMLHttpRequest.prototype.send;
+            XMLHttpRequest.prototype.send = function(body) {
+              if (this.__robinGqlUrl && RE.test(String(this.__robinGqlUrl))) {
+                record(this.__robinGqlMethod, this.__robinGqlUrl, body);
+              }
+              return origSend.apply(this, arguments);
+            };
+          } catch (eX) {}
+          try {
+            var origFetch = window.fetch;
+            if (origFetch) {
+              window.fetch = function(input, init) {
+                try {
+                  var url = typeof input === 'string' ? input : (input && input.url);
+                  if (RE.test(String(url || ''))) {
+                    var method = (init && init.method) || (input && input.method) || 'GET';
+                    record(method, url, init && init.body);
+                  }
+                } catch (eF) {}
+                return origFetch.apply(this, arguments);
+              };
+            }
+          } catch (eF2) {}
         })();
         """
     }
@@ -207,7 +344,7 @@ enum XFilterInjector {
         WKUserScript(
             source: buildBootstrapScript(settings: settings, fontScale: fontScale),
             injectionTime: .atDocumentStart,
-            forMainFrameOnly: false
+            forMainFrameOnly: true
         )
     }
 
@@ -221,6 +358,7 @@ enum XFilterInjector {
         let resetPickedTabJS = resetPickedTab
             ? """
             window.__ROBIN_USER_PICKED_TAB__ = 0;
+            window.__ROBIN_LATEST_OK__ = false;
             try { sessionStorage.removeItem('robin_reload_home_tab'); } catch (eTab) {}
             """
             : ""
@@ -250,7 +388,7 @@ enum XFilterInjector {
           root.classList.toggle('mt-hide-for-you', !!cfg.hideForYouTab);
           root.classList.add('mt-hide-compose');
           root.classList.toggle('mt-hide-live', !!cfg.hideLiveContent);
-          if (home && cfg.forceFollowing && cfg.preferLatest && !window.__ROBIN_LATEST_OK__) {
+          if (home && cfg.forceFollowing && (cfg.preferLatest || cfg.preferPopular) && !window.__ROBIN_LATEST_OK__) {
             root.setAttribute('data-mt-defer-feed-chrome', '1');
           } else {
             root.removeAttribute('data-mt-defer-feed-chrome');
@@ -288,6 +426,11 @@ enum XFilterInjector {
     }
 
     private static func jsonStringLiteral(_ raw: String) -> String {
+        if let data = try? JSONEncoder().encode(raw),
+           let str = String(data: data, encoding: .utf8)
+        {
+            return str
+        }
         var out = "\""
         for ch in raw {
             switch ch {

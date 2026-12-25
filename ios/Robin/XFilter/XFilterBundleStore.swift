@@ -349,9 +349,10 @@ final class XFilterBundleStore: @unchecked Sendable {
     }
 
     private func resolveLaunchAssetsLocked() -> XFilterAssets {
-        let bundled = Self.loadBundledAssets()
+        let bundledVersion = Self.loadBundledVersion()
         if defaults.bool(forKey: Self.killSwitchKey) {
             removeCachedBundleLocked()
+            let bundled = Self.loadBundledAssets(version: bundledVersion)
             log.info("x-filter active: bundled \(bundled.version, privacy: .public) (killSwitch)")
             return bundled
         }
@@ -365,6 +366,7 @@ final class XFilterBundleStore: @unchecked Sendable {
               let meta = try? JSONDecoder().decode(XFilterBundleManifest.self, from: metaData),
               let bundleData = try? Data(contentsOf: bundleURL)
         else {
+            let bundled = Self.loadBundledAssets(version: bundledVersion)
             log.info("x-filter active: bundled \(bundled.version, privacy: .public)")
             return bundled
         }
@@ -379,19 +381,22 @@ final class XFilterBundleStore: @unchecked Sendable {
               Self.isValidSHA256Hex(expectedSHA256)
         else {
             removeCachedBundleLocked()
+            let bundled = Self.loadBundledAssets(version: bundledVersion)
             log.warning("Cleared malformed cached x-filter OTA; using bundled \(bundled.version, privacy: .public)")
             return bundled
         }
 
         let quarantined = loadQuarantinedVersionsLocked()
-        if quarantined.contains(version) || Self.compareDotVersions(version, bundled.version) <= 0 {
+        if quarantined.contains(version) || Self.compareDotVersions(version, bundledVersion) <= 0 {
             removeCachedBundleLocked()
+            let bundled = Self.loadBundledAssets(version: bundledVersion)
             log.info("x-filter active: bundled \(bundled.version, privacy: .public) (cached \(version, privacy: .public) superseded or quarantined)")
             return bundled
         }
 
         let appVersion = Self.currentAppVersion()
         guard Self.compareDotVersions(appVersion, minAppVersion) >= 0 else {
+            let bundled = Self.loadBundledAssets(version: bundledVersion)
             log.info("x-filter active: bundled \(bundled.version, privacy: .public) (cached \(version, privacy: .public) requires app >= \(minAppVersion, privacy: .public))")
             return bundled
         }
@@ -407,11 +412,12 @@ final class XFilterBundleStore: @unchecked Sendable {
               let payload = Self.decodeAndValidatePayload(data: bundleData, expectedVersion: version)
         else {
             removeCachedBundleLocked()
+            let bundled = Self.loadBundledAssets(version: bundledVersion)
             log.warning("Cleared unverified cached x-filter OTA \(version, privacy: .public); using bundled \(bundled.version, privacy: .public)")
             return bundled
         }
 
-        log.info("x-filter active: OTA \(version, privacy: .public) (bundled \(bundled.version, privacy: .public))")
+        log.info("x-filter active: OTA \(version, privacy: .public) (bundled \(bundledVersion, privacy: .public))")
         return XFilterAssets(js: payload.js, css: payload.css, version: version, isOTA: true)
     }
 
@@ -466,10 +472,10 @@ final class XFilterBundleStore: @unchecked Sendable {
         return meta.version
     }
 
-    private static func loadBundledAssets() -> XFilterAssets {
+    private static func loadBundledAssets(version: String? = nil) -> XFilterAssets {
         let js = loadResource(named: "filter-core", extension: "js")
         let css = loadResource(named: "filter-core", extension: "css")
-        return XFilterAssets(js: js, css: css, version: loadBundledVersion(), isOTA: false)
+        return XFilterAssets(js: js, css: css, version: version ?? loadBundledVersion(), isOTA: false)
     }
 
     private static func loadResource(named name: String, extension ext: String) -> String {

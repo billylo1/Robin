@@ -32,6 +32,7 @@
     <string name="filter_settings">Feed filters</string>
     <string name="filter_home_timeline">Home Feed</string>
     <string name="filter_home_following_time">Following (by time)</string>
+    <string name="filter_home_following_popular">Following (popular)</string>
     <string name="filter_home_for_you">For You</string>
     <string name="filter_quality_title">Filter Low-Quality Posts</string>
     <string name="filter_quality_off">Off</string>
@@ -78,4 +79,27 @@
     <string name="benchmark_set_baseline">Set as Baseline</string>
     <string name="benchmark_status_optimal">Optimal</string>
     <string name="benchmark_status_regression">Regression</string>
+    <string name="rss_feed_title">Following RSS Feed</string>
+    <string name="rss_feed_description">Generate a private RSS 2.0 link for your reverse-chronological Following feed that works in any RSS reader without opening Robin.</string>
+    <string name="rss_feed_active_footer">Paste this private link into any RSS reader — no login or open app required. Your Robin keyword, language, and live-content filters apply automatically. Treat this URL as secret.</string>
+    <string name="rss_feed_create">Create RSS Feed</string>
+    <string name="rss_feed_create_title">Create Following RSS Feed?</string>
+    <string name="rss_feed_create_message">Robin will encrypt and store your X session on its server so any RSS reader can fetch your Following feed even while Robin is closed. You can delete it at any time.</string>
+    <string name="rss_feed_create_confirm">Create Feed</string>
+    <string name="rss_feed_status_label">Status</string>
+    <string name="rss_feed_status_active">Active</string>
+    <string name="rss_feed_status_expired">Session expired</string>
+    <string name="rss_feed_copy_link">Copy Link</string>
+    <string name="rss_feed_copied">Copied</string>
+    <string name="rss_feed_share">Share</string>
+    <string name="rss_feed_include_reposts">Include reposts</string>
+    <string name="rss_feed_include_replies">Include replies</string>
+    <string name="rss_feed_refresh_session">Refresh Session</string>
+    <string name="rss_feed_reset_link">Reset Link</string>
+    <string name="rss_feed_reset_title">Reset RSS Link?</string>
+    <string name="rss_feed_reset_message">Your current RSS link will stop working immediately and a new private link will be generated.</string>
+    <string name="rss_feed_delete">Delete RSS Feed</string>
+    <string name="rss_feed_delete_title">Delete Following RSS Feed?</string>
+    <string name="rss_feed_delete_message">This permanently deletes your encrypted X session and disables your RSS link.</string>
+    <string name="rss_feed_cancel">Cancel</string>
 </resources>

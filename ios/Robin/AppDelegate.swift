@@ -11,9 +11,29 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
+        #if DEBUG
+        let t0 = CACurrentMediaTime()
+        #endif
+        // Start WKWebView process spin-up and x.com/home load immediately so
+        // WebKit XPC launch + TLS overlap with Sentry, Analytics, Firebase, and SwiftUI.
+        XWebViewPreloader.shared.warmUp()
+        #if DEBUG
+        let tw = CACurrentMediaTime()
+        #endif
         configureSentry()
+        #if DEBUG
+        let t1 = CACurrentMediaTime()
+        #endif
         Analytics.configure()
+        #if DEBUG
+        let t2 = CACurrentMediaTime()
+        #endif
         FirebaseBootstrap.configure()
+        #if DEBUG
+        let t3 = CACurrentMediaTime()
+        NSLog("RobinBootTrace AppDelegate webviewWarm=%dms sentry=%dms analytics=%dms firebase=%dms total=%dms",
+              Int((tw - t0) * 1000), Int((t1 - tw) * 1000), Int((t2 - t1) * 1000), Int((t3 - t2) * 1000), Int((t3 - t0) * 1000))
+        #endif
 
         for case let scene as UIWindowScene in application.connectedScenes {
             Self.applyMacMinimumWindowWidth(scene)

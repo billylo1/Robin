@@ -6,6 +6,7 @@ import java.util.Locale
 /** Home feed mode for Settings (maps to forceFollowing, hideForYouTab, preferLatest). */
 enum class HomeFeedMode(val labelRes: Int) {
     FollowingByTime(R.string.filter_home_following_time),
+    FollowingPopular(R.string.filter_home_following_popular),
     ForYou(R.string.filter_home_for_you),
 }
 
@@ -60,15 +61,28 @@ data class FilterSettings(
     /** How aggressively Smart (AI) filters slop and low-value posts. */
     val forYouQualityStrictness: SmartFilterStrictness = SmartFilterStrictness.Balanced,
 ) {
+    /** True when Following should default to Popular (ranked) order. */
+    val preferPopular: Boolean
+        get() = forceFollowing && !preferLatest
+
     /** Home feed mode for Settings UI (default: Following by time). */
     val homeFeedMode: HomeFeedMode
-        get() = if (!forceFollowing) HomeFeedMode.ForYou else HomeFeedMode.FollowingByTime
+        get() = when {
+            !forceFollowing -> HomeFeedMode.ForYou
+            preferLatest -> HomeFeedMode.FollowingByTime
+            else -> HomeFeedMode.FollowingPopular
+        }
 
     fun withHomeFeedMode(mode: HomeFeedMode): FilterSettings = when (mode) {
         HomeFeedMode.FollowingByTime -> copy(
             forceFollowing = true,
             hideForYouTab = true,
             preferLatest = true,
+        )
+        HomeFeedMode.FollowingPopular -> copy(
+            forceFollowing = true,
+            hideForYouTab = true,
+            preferLatest = false,
         )
         HomeFeedMode.ForYou -> copy(
             forceFollowing = false,
@@ -86,6 +100,7 @@ data class FilterSettings(
         append("\"hideForYouTab\":").append(hideForYouTab).append(',')
         append("\"hidePromoted\":").append(hidePromoted).append(',')
         append("\"preferLatest\":").append(preferLatest).append(',')
+        append("\"preferPopular\":").append(preferPopular).append(',')
         append("\"hideWhoToFollow\":").append(hideWhoToFollow).append(',')
         append("\"hideLiveContent\":").append(hideLiveContent).append(',')
         append("\"hideOpenAppNags\":").append(hideOpenAppNags).append(',')

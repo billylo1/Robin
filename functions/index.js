@@ -696,6 +696,11 @@ exports.factCheckTweet = onRequest(
   }
 );
 
+const { manageRssFeed, getRssFeed } = require("./rss/handlers");
+
+exports.manageRssFeed = manageRssFeed;
+exports.getRssFeed = getRssFeed;
+
 exports._internal = {
   DEFAULT_DECISION_MODEL,
   REMOTE_CONFIG_DECISION_MODEL_KEY,

@@ -1,10 +1,22 @@
 {
+  "firestore": {
+    "rules": "firestore.rules"
+  },
   "remoteconfig": {
     "template": "remoteconfig.template.json"
   },
   "hosting": {
     "public": "hosting/public",
     "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+    "rewrites": [
+      {
+        "source": "/rss/**",
+        "function": {
+          "functionId": "getRssFeed",
+          "region": "us-central1"
+        }
+      }
+    ],
     "headers": [
       {
         "source": "/x-filter/*.json",

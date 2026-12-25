@@ -2492,6 +2492,47 @@ async function runTests() {
       "14b: Deferred quality post must transition to hidden once scrolled below viewport"
     );
 
+    // 14b2: Already-deferred visible post stays visible even if scrollY drops to 0 and text expands ("Show more")
+    const deferredTopCell = pool[3];
+    deferredTopCell.removeAttribute("data-mt-quality-hide");
+    deferredTopCell.removeAttribute("data-mt-quality-id");
+    replaceCellChildren(deferredTopCell, createTweetArticle("late_slop_top", "40003", "Short preview..."));
+    deferredTopCell.setMockRect({ top: 120, bottom: 320, left: 0, right: 390, width: 390, height: 200 });
+    recEnv.windowObj.scrollY = 500;
+    recEnv.windowObj.__ROBIN_APPLY_FEED_FILTER__({
+      hidden: [{ id: "40003", reason: "ai_slop" }],
+      keptIds: [],
+      retryIds: [],
+    });
+    assert.strictEqual(
+      deferredTopCell.getAttribute("data-mt-quality-hide"),
+      null,
+      "14b2: Late AI verdict for visible cell must defer hiding"
+    );
+    // User scrolls to top (scrollY = 0) while post is still on-screen and taps Show more (DOM mutates)
+    recEnv.windowObj.scrollY = 0;
+    deferredTopCell.setMockRect({ top: 120, bottom: 520, left: 0, right: 390, width: 390, height: 400 });
+    recEnv.windowObj.__ROBIN_APPLY_FEED_FILTER__({
+      hidden: [{ id: "40003", reason: "ai_slop" }],
+      keptIds: [],
+      retryIds: [],
+    });
+    assert.strictEqual(
+      deferredTopCell.getAttribute("data-mt-quality-hide"),
+      null,
+      "14b2: Already-deferred visible post must not collapse at scrollY=0 when expanded"
+    );
+    // Once scrolled below viewport it hides cleanly
+    deferredTopCell.setMockRect({ top: 1050, bottom: 1450, left: 0, right: 390, width: 390, height: 400 });
+    recEnv.windowObj.dispatchEvent({ type: "scroll", target: recEnv.document.documentElement });
+    recEnv.flushTimeouts(200);
+    flushRaf();
+    assert.strictEqual(
+      deferredTopCell.getAttribute("data-mt-quality-hide"),
+      "1",
+      "14b2: Already-deferred post must hide once scrolled below viewport"
+    );
+
     // 14c: Stray HomeLatestTimeline while tabs are temporarily unmounted must not clear active quality filter
     const tablistNode = recEnv.document.querySelector('[role="tablist"]');
     const tablistParent = tablistNode && tablistNode.parentElement;

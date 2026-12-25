@@ -321,7 +321,7 @@ class XFilterBundleStore(
     }
 
     private fun resolveLaunchAssetsLocked(): XFilterAssets {
-        val bundled = loadBundledAssets()
+        val bundledVersion = loadBundledVersion()
         val killSwitch = prefs.getBoolean(KEY_KILL_SWITCH, false)
         val meta = loadCachedMetaLocked()
         val bundleBytes = if (activeBundleFile.exists()) {
@@ -341,7 +341,7 @@ class XFilterBundleStore(
             killSwitch = killSwitch,
             meta = meta,
             bundleBytes = bundleBytes,
-            bundledVersion = bundled.version,
+            bundledVersion = bundledVersion,
             appVersion = BuildConfig.VERSION_NAME,
             quarantinedVersions = quarantined,
             publicKeySpkiBase64 = PINNED_PUBLIC_KEY_SPKI_BASE64,
@@ -353,6 +353,7 @@ class XFilterBundleStore(
             ) {
                 removeCachedBundleLocked()
             }
+            val bundled = loadBundledAssets(bundledVersion)
             Log.i(TAG, "x-filter active: bundled ${bundled.version} ($decision)")
             return bundled
         }
@@ -362,11 +363,12 @@ class XFilterBundleStore(
         val payload = decodeAndValidatePayload(bundleBytes!!, verifiedVersion)
         if (payload == null) {
             removeCachedBundleLocked()
+            val bundled = loadBundledAssets(bundledVersion)
             Log.w(TAG, "Cleared invalid cached x-filter OTA $verifiedVersion; using bundled ${bundled.version}")
             return bundled
         }
 
-        Log.i(TAG, "x-filter active: OTA $verifiedVersion (bundled ${bundled.version})")
+        Log.i(TAG, "x-filter active: OTA $verifiedVersion (bundled $bundledVersion)")
         return XFilterAssets(
             js = payload.js,
             css = payload.css,
@@ -411,11 +413,11 @@ class XFilterBundleStore(
             json.decodeFromString<XFilterBundleMeta>(raw).version.ifBlank { "0.0.0" }
         }.getOrDefault("0.0.0")
 
-    private fun loadBundledAssets(): XFilterAssets =
+    private fun loadBundledAssets(version: String = loadBundledVersion()): XFilterAssets =
         XFilterAssets(
             js = readAsset(JS_ASSET),
             css = readAsset(CSS_ASSET),
-            version = loadBundledVersion(),
+            version = version,
             isOTA = false,
         )
 

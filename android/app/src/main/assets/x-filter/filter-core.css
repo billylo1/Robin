@@ -224,12 +224,18 @@ html.mt-hide-compose div.pointer-events-none.sticky:has(> button[aria-label="Pos
  * Boot gate: hide X until filter settles Following / Latest / chrome hides.
  * Native hosts show their own cover while this is active.
  * Only applies on the home timeline; other routes (compose, profiles, auth) stay visible.
+ * Use opacity: 0 in addition to visibility: hidden so descendants with explicit
+ * `visibility: visible` (such as X's active tab indicator bar) cannot leak through.
  */
 html[data-mt-home="1"]:not([data-mt-boot-ready="1"]) body {
+  opacity: 0 !important;
   visibility: hidden !important;
+  pointer-events: none !important;
 }
 html[data-mt-home="1"][data-mt-boot-ready="1"] body {
+  opacity: 1 !important;
   visibility: visible !important;
+  pointer-events: auto !important;
 }
 
 /*

@@ -398,6 +398,33 @@ function createSandbox(opts = {}) {
     navigator: { userAgent: "", onLine: online },
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    XMLHttpRequest: (function () {
+      function MockXHR() {
+        this._listeners = {};
+        this.readyState = 0;
+        this.status = 0;
+        this.responseType = "";
+        this._responseText = "";
+      }
+      Object.defineProperty(MockXHR.prototype, "responseText", {
+        configurable: true,
+        get: function () { return this._responseText; },
+        set: function (v) { this._responseText = v; },
+      });
+      Object.defineProperty(MockXHR.prototype, "response", {
+        configurable: true,
+        get: function () { return this._responseText; },
+      });
+      MockXHR.prototype.open = function () {};
+      MockXHR.prototype.send = function () {};
+      MockXHR.prototype.addEventListener = function (type, cb) {
+        (this._listeners[type] = this._listeners[type] || []).push(cb);
+      };
+      MockXHR.prototype._fireLoad = function () {
+        for (const cb of this._listeners.load || []) cb();
+      };
+      return MockXHR;
+    })(),
     getComputedStyle: () => ({ display: "block", visibility: "visible", position: "static" }),
     __ROBIN_SETTINGS__: settings,
     RobinSentry: {
@@ -659,6 +686,58 @@ function runTests() {
     sb.advanceBy(1000); // only 1s empty since returning to foreground
     const empty = sb.sentryEvents.filter((e) => e.extra.tag === "timeline_empty_cells");
     assert.strictEqual(empty.length, 0, "Background time must not count toward sustained empty");
+  }
+
+  // 11. x-web Relay HomeLatestTimelineQuery + <article> without data-testid="tweet" reveals boot immediately without 5s timeout or Sentry alerts
+  {
+    const sb = createSandbox({
+      settings: { forceFollowing: true, preferLatest: true, hidePageHeader: true },
+    });
+    addTabs(sb.bodyEl, "For you", "Following");
+    const main = createMockElement("main");
+    const art = createMockElement("article");
+    const link = createMockElement("a", { href: "/alice/status/999999" });
+    link.textContent = "1m";
+    art.appendChild(link);
+    main.appendChild(art);
+    sb.bodyEl.appendChild(main);
+
+    // Simulate XHR completion for x-web's Relay HomeLatestTimelineQuery
+    const xhr = new sb.windowObj.XMLHttpRequest();
+    xhr.open("POST", "https://x.com/i/api/graphql/npRVtzkWXZcJd8ynGJ61-A/HomeLatestTimelineQuery");
+    xhr.send(JSON.stringify({ variables: { enableRanking: false } }));
+    xhr.readyState = 4;
+    xhr.status = 200;
+    xhr._responseText = JSON.stringify({ data: { home: { home_timeline_urt: { instructions: [] } } } });
+    xhr._fireLoad();
+    sb.triggerMutation(main);
+    sb.advanceBy(200);
+
+    assert.strictEqual(sb.windowObj.__ROBIN_HOME_OP__, "HomeLatestTimeline", "HomeLatestTimelineQuery must normalize to HomeLatestTimeline");
+    assert.strictEqual(sb.windowObj.__ROBIN_LATEST_OK__, true, "HomeLatestTimelineQuery with enableRanking:false must set __ROBIN_LATEST_OK__");
+    assert.strictEqual(sb.bootEvents.length, 1, "x-web <article> + HomeLatestTimelineQuery must reveal boot immediately (<200ms), not wait for 5s timeout");
+    assert.strictEqual(sb.htmlEl.getAttribute("data-mt-boot-ready"), "1", "data-mt-boot-ready must be set on reveal");
+
+    // Advance past DOM health window and confirm no false-positive Sentry alerts
+    sb.advanceBy(15000);
+    assert.strictEqual(sb.sentryEvents.length, 0, "x-web articles must not trigger boot_timeout_empty_feed or timeline_empty_cells");
+  }
+
+  // 12. CSS boot gate uses opacity: 0 !important on both iOS and Android to prevent visibility:visible leaks (e.g., active tab indicator bar)
+  {
+    const iosCss = fs.readFileSync(
+      path.join(__dirname, "..", "ios", "Robin", "Resources", "x-filter", "filter-core.css"),
+      "utf8"
+    );
+    const androidCss = fs.readFileSync(
+      path.join(__dirname, "..", "android", "app", "src", "main", "assets", "x-filter", "filter-core.css"),
+      "utf8"
+    );
+    assert.strictEqual(iosCss, androidCss, "iOS and Android filter-core.css must stay in sync");
+    assert.ok(
+      /html\[data-mt-home="1"\]:not\(\[data-mt-boot-ready="1"\]\)\s+body\s*\{[^}]*opacity:\s*0\s*!important/s.test(iosCss),
+      "CSS boot gate must set opacity: 0 !important on body so visibility:visible descendants cannot leak"
+    );
   }
 
   console.log("ALL DOM HEALTH TESTS PASSED!");

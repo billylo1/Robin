@@ -758,6 +758,89 @@ function runTests() {
     assert.notStrictEqual(postHeader.style.getPropertyValue("display"), "none", "status route must keep < Post header visible");
   }
 
+  // 10. hideOpenAppNags must never hide tweets, tweetText, cards, or primaryColumn
+  // when a post contains an apps.apple.com link (e.g. revealed after tapping Show more),
+  // while still hiding real X open-app dialogs outside the feed.
+  {
+    const sb = createSandbox({ pathname: "/home", href: "https://x.com/home" });
+    const primary = createMockElement("div", { "data-testid": "primaryColumn" });
+    const cell = createMockElement("div", { "data-testid": "cellInnerDiv" });
+    const art = createMockElement("article", { "data-testid": "tweet" });
+    const tweetText = createMockElement("div", { "data-testid": "tweetText" });
+    const appLink = createMockElement(
+      "a",
+      { href: "https://apps.apple.com/us/app/cool-app/id123456789" },
+      { textContent: "Get the app on apps.apple.com" }
+    );
+    tweetText.appendChild(appLink);
+    art.appendChild(tweetText);
+    const xSelfLinkInPost = createMockElement(
+      "a",
+      { href: "https://apps.apple.com/us/app/x/id333903271" },
+      { textContent: "Open in app" }
+    );
+    art.appendChild(xSelfLinkInPost);
+    cell.appendChild(art);
+    primary.appendChild(cell);
+
+    // x-web style post without cellInnerDiv/tweetText sitting directly inside primaryColumn
+    const xwebArt = createMockElement("article");
+    const xwebStatus = createMockElement("a", { href: "/user/status/999" });
+    const xwebAppLink = createMockElement(
+      "a",
+      { href: "https://apps.apple.com/us/app/x/id333903271" },
+      { textContent: "Open app" }
+    );
+    xwebArt.appendChild(xwebStatus);
+    xwebArt.appendChild(xwebAppLink);
+    primary.appendChild(xwebArt);
+
+    // Real open-app nag dialog outside the feed
+    const nagDialog = createMockElement("div", { role: "dialog" });
+    const nagLink = createMockElement(
+      "a",
+      { href: "https://apps.apple.com/us/app/x/id333903271" },
+      { textContent: "Open app" }
+    );
+    nagDialog.appendChild(nagLink);
+
+    // Real bottom-bar X nag outside the feed using twitter:// scheme
+    const nagBar = createMockElement("div", { "data-testid": "BottomBar" });
+    const nagScheme = createMockElement(
+      "a",
+      { href: "twitter://timeline" },
+      { textContent: "Open in app" }
+    );
+    nagBar.appendChild(nagScheme);
+
+    // Real non-X Play Store link inside a card wrapper must stay visible
+    const cardCell = createMockElement("div", { "data-testid": "cellInnerDiv" });
+    const cardWrap = createMockElement("div", { "data-testid": "card.wrapper" });
+    const cardLink = createMockElement(
+      "a",
+      { href: "https://apps.apple.com/us/app/my-app/id987654321" },
+      { textContent: "Get my app" }
+    );
+    cardWrap.appendChild(cardLink);
+    cardCell.appendChild(cardWrap);
+    primary.appendChild(cardCell);
+
+    sb.bodyEl.appendChild(primary);
+    sb.bodyEl.appendChild(nagDialog);
+    sb.bodyEl.appendChild(nagBar);
+
+    sb.advanceBy(6000);
+
+    assert.notStrictEqual(primary.style.getPropertyValue("display"), "none", "primaryColumn must not be hidden by apps.apple.com link in post");
+    assert.notStrictEqual(cell.style.getPropertyValue("display"), "none", "cellInnerDiv must not be hidden by apps.apple.com link in post");
+    assert.notStrictEqual(tweetText.style.getPropertyValue("display"), "none", "tweetText must not be hidden by apps.apple.com link in post");
+    assert.notStrictEqual(xwebArt.style.getPropertyValue("display"), "none", "x-web article must not be hidden by apps.apple.com link in post");
+    assert.notStrictEqual(cardWrap.style.getPropertyValue("display"), "none", "card.wrapper must not be hidden by apps.apple.com link in post");
+    assert.notStrictEqual(cardCell.style.getPropertyValue("display"), "none", "card cellInnerDiv must not be hidden by apps.apple.com link in post");
+    assert.strictEqual(nagDialog.style.getPropertyValue("display"), "none", "real X open-app dialog must still be hidden");
+    assert.strictEqual(nagBar.style.getPropertyValue("display"), "none", "real twitter:// nag bar must still be hidden");
+  }
+
   console.log("ALL CHROME HIDING TESTS PASSED!");
 }
 

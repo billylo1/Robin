@@ -134,6 +134,7 @@ import org.evergreenlabs.robin.ui.theme.RobinRed
 import org.evergreenlabs.robin.ui.theme.RobinRedLight
 import org.evergreenlabs.robin.xfilter.FilterSettings
 import org.evergreenlabs.robin.xfilter.ForYouQualityFilterMode
+import org.evergreenlabs.robin.xfilter.HomeFeedMode
 import org.evergreenlabs.robin.xfilter.XFilterInjector
 import org.evergreenlabs.robin.services.FeedRefreshIntervalStore
 import java.net.URLDecoder
@@ -865,8 +866,8 @@ private fun Modifier.webViewMouseHover(webView: WebView?): Modifier =
 private fun FeedBootCover(visible: Boolean) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(animationSpec = tween(durationMillis = 220)),
-        exit = fadeOut(animationSpec = tween(durationMillis = 220)),
+        enter = fadeIn(animationSpec = tween(durationMillis = 120)),
+        exit = fadeOut(animationSpec = tween(durationMillis = 120)),
     ) {
         Box(
             modifier = Modifier
@@ -896,6 +897,7 @@ private fun FeedBootCover(visible: Boolean) {
  */
 private fun signOutOfX(webView: WebView?) {
     Analytics.track("sign_out")
+    AppGraph.rssFeed.revokeOnSignOut()
     webView?.stopLoading()
     WebStorage.getInstance().deleteAllData()
     val cookies = CookieManager.getInstance()
@@ -1231,11 +1233,11 @@ fun XWebFeedScreen(
         }
     }
 
-    var previousForceFollowing by remember { mutableStateOf<Boolean?>(null) }
+    var previousHomeFeedMode by remember { mutableStateOf<HomeFeedMode?>(null) }
     LaunchedEffect(filterSettings, fontScale) {
-        val prev = previousForceFollowing
-        previousForceFollowing = filterSettings.forceFollowing
-        val resetPickedTab = prev != null && prev != filterSettings.forceFollowing
+        val prev = previousHomeFeedMode
+        previousHomeFeedMode = filterSettings.homeFeedMode
+        val resetPickedTab = prev != null && prev != filterSettings.homeFeedMode
         webViewRef?.let {
             XFilterInjector.install(
                 it,
@@ -1288,6 +1290,15 @@ fun XWebFeedScreen(
         }
     }
 
+    var lastSyncedRssFilters by remember { mutableStateOf<FilterSettings?>(null) }
+    LaunchedEffect(filterSettings) {
+        val prev = lastSyncedRssFilters
+        lastSyncedRssFilters = filterSettings
+        if (prev != null && prev != filterSettings) {
+            AppGraph.rssFeed.syncFiltersIfActive(filterSettings)
+        }
+    }
+
     LaunchedEffect(filterSettings.forYouQualityStrictness) {
         org.evergreenlabs.robin.firebase.FeedQualityService.clearTweetCache()
     }
@@ -1302,15 +1313,22 @@ fun XWebFeedScreen(
         )
     }
 
-    // Slightly longer than filter-core's 5s hard reveal.
-    // coverDeadline restarts the wait when a welcome-state retry keeps the cover up.
+    // Slightly longer than filter-core's 5s hard reveal (re-armed on page commit).
+    // coverDeadline restarts the wait when a welcome-state retry or home commit occurs.
     LaunchedEffect(showBootCover, coverDeadline) {
         if (!showBootCover) {
             webViewRef?.alpha = 1f
             return@LaunchedEffect
         }
-        delay(5_500)
+        val timeoutMs = if (coverDeadline == 0) 8_500L else 5_500L
+        delay(timeoutMs)
         if (showBootCover) {
+            // Always lift the CSS boot gate before dropping the native cover so
+            // a timeout never exposes a blank hidden page or leaking chrome bar.
+            webViewRef?.evaluateJavascript(
+                "window.__ROBIN_REVEAL_BOOT__ && window.__ROBIN_REVEAL_BOOT__();",
+                null,
+            )
             showBootCover = false
             webViewRef?.alpha = 1f
             if (AppGraph.isInitialized) {
@@ -2171,6 +2189,9 @@ fun XWebFeedScreen(
 
                         override fun onPageCommitVisible(view: WebView?, url: String?) {
                             super.onPageCommitVisible(view, url)
+                            if (showBootCoverState.value && isFeedHome(url)) {
+                                coverDeadline++
+                            }
                             view?.let {
                                 val nonceGen = bootNonceGate.noteNavigationFinished()
                                 it.evaluateJavascript("window.__ROBIN_BOOT_NONCE__||''") { raw ->
@@ -2269,6 +2290,7 @@ fun XWebFeedScreen(
     if (infoPresented) {
         InfoSheet(
             onDismiss = { chrome.setInfoPresented(false) },
+            webView = webViewRef,
             onSignOut = {
                 cancelWarmReload()
                 cancelWelcomeRetry()
