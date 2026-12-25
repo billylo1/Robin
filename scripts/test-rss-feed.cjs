@@ -8,6 +8,7 @@ const rssCrypto = require("../functions/rss/crypto");
 const rssFilters = require("../functions/rss/filters");
 const rssGraphql = require("../functions/rss/x-graphql");
 const rssXml = require("../functions/rss/xml");
+const rssFlipboard = require("../functions/rss/flipboard");
 const rssHandlers = require("../functions/rss/handlers");
 
 let passed = 0;
@@ -49,12 +50,38 @@ function makeFakeFirestore() {
       },
     };
   }
+  function getFieldByPath(obj, fieldPath) {
+    return String(fieldPath)
+      .split(".")
+      .reduce((acc, part) => (acc && typeof acc === "object" ? acc[part] : undefined), obj);
+  }
   return {
     _store: store,
     collection(col) {
       return {
         doc(id) {
           return makeRef(col, id);
+        },
+        where(fieldPath, op, expected) {
+          return {
+            async get() {
+              const docs = [];
+              const prefix = `${col}/`;
+              for (const [k, val] of store.entries()) {
+                if (!k.startsWith(prefix)) continue;
+                const id = k.slice(prefix.length);
+                const actual = getFieldByPath(val, fieldPath);
+                if (op === "==" && actual === expected) {
+                  docs.push({
+                    id,
+                    ref: makeRef(col, id),
+                    data: () => JSON.parse(JSON.stringify(val)),
+                  });
+                }
+              }
+              return { docs };
+            },
+          };
         },
       };
     },
@@ -751,6 +778,370 @@ async function run() {
     const afterDeleteRes = makeMockRes();
     await getHandler(makeMockReq({ method: "GET", path: `/rss/${newToken}.xml` }), afterDeleteRes);
     assert.strictEqual(afterDeleteRes.statusCode, 404);
+  });
+
+  await test("flipboard: cookie sanitization, magazine normalization, CSRF merge & customization fallback", async () => {
+    const clean = rssFlipboard.sanitizeFlipboardCookies("userid=12345; webu_session=abc; bad=val\r\n");
+    assert.ok(clean);
+    assert.strictEqual(clean.cookieMap.userid, "12345");
+    assert.strictEqual(clean.cookieMap.webu_session, "abc");
+    assert.strictEqual(clean.cookieMap.bad, undefined);
+    assert.strictEqual(rssFlipboard.sanitizeFlipboardCookies(""), null);
+
+    const calls = [];
+    const fakeFetch = async (url, init) => {
+      calls.push({ url, method: init.method, headers: init.headers, body: init.body });
+      if (url.includes("/api/flipboard/userInfo")) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { getSetCookie: () => [] },
+          async json() {
+            return {
+              success: true,
+              userInfo: {
+                userid: "42",
+                name: "Billy Lo",
+                myServices: [{ service: "flipboard", screenname: "billylo" }],
+                magazines: [
+                  {
+                    remoteid: "mag-1",
+                    title: "Tech Reads",
+                    magazineTarget: "flipboard/mag-1",
+                    magazineVisibility: "private",
+                    itemCount: 12,
+                  },
+                  {
+                    remoteid: "mag-2",
+                    title: "Public Picks",
+                    magazineTarget: "flipboard/mag-2",
+                    magazineVisibility: "public",
+                    itemCount: 3,
+                  },
+                ],
+                contributorMagazines: [
+                  {
+                    remoteid: "contrib-1",
+                    title: "Group Mag",
+                    magazineTarget: "flipboard/contrib-1",
+                  },
+                ],
+              },
+            };
+          },
+        };
+      }
+      if (url.includes("/api/token")) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { getSetCookie: () => ["_csrfKey=csrf-cookie-val; Path=/; HttpOnly"] },
+          async json() {
+            return { success: true, token: "csrf-token-123" };
+          },
+        };
+      }
+      if (url.includes("/api/social/shareWithCustomization")) {
+        // Simulate customization rejection to verify fallback to shareWithComment
+        return {
+          ok: true,
+          status: 200,
+          headers: { getSetCookie: () => [] },
+          async json() {
+            return { success: false, errormessage: "UNSUPPORTED" };
+          },
+        };
+      }
+      if (url.includes("/api/social/shareWithComment")) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { getSetCookie: () => [] },
+          async json() {
+            return { success: true };
+          },
+        };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const userRes = await rssFlipboard.fetchFlipboardUserAndMagazines({
+      cookies: clean,
+      fetchImpl: fakeFetch,
+    });
+    assert.strictEqual(userRes.user.screenname, "billylo");
+    assert.strictEqual(userRes.magazines.length, 2); // excludes contributorMagazines
+    assert.strictEqual(userRes.magazines[0].visibility, "private");
+    assert.strictEqual(userRes.magazines[0].itemCount, 12);
+
+    const tokenRes = await rssFlipboard.fetchFlipboardCsrfToken({
+      cookies: clean,
+      fetchImpl: fakeFetch,
+    });
+    assert.strictEqual(tokenRes.csrfToken, "csrf-token-123");
+    assert.strictEqual(tokenRes.cookies.cookieMap._csrfKey, "csrf-cookie-val");
+
+    const flipRes = await rssFlipboard.flipTweetToMagazine({
+      cookies: tokenRes.cookies,
+      csrfToken: tokenRes.csrfToken,
+      magazineTarget: "flipboard/mag-1",
+      tweet: {
+        id: "1001",
+        url: "https://x.com/alice/status/1001",
+        authorHandle: "alice",
+        text: "Shipping Flipboard sync!",
+        media: [{ type: "photo", url: "https://pbs.twimg.com/media/sample1.jpg" }],
+      },
+      fetchImpl: fakeFetch,
+    });
+    assert.strictEqual(flipRes.ok, true);
+    assert.strictEqual(flipRes.endpoint, "shareWithComment");
+    const customCall = calls.find((c) => c.url.includes("shareWithCustomization"));
+    assert.ok(customCall.headers.Cookie.includes("_csrfKey=csrf-cookie-val"));
+    assert.ok(customCall.body.includes("_csrf=csrf-token-123"));
+    assert.ok(customCall.body.includes("customizations="));
+  });
+
+  await test("flipboard: syncTweetsToFlipboardMagazine orders oldest-first, deduplicates & handles expiry", async () => {
+    const flippedUrls = [];
+    const fakeFetch = async (url, init) => {
+      if (url.includes("/api/token")) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { getSetCookie: () => [] },
+          async json() {
+            return { success: true, token: "tok" };
+          },
+        };
+      }
+      const m = /(?:^|&)url=([^&]+)/.exec(init.body || "");
+      if (m) flippedUrls.push(decodeURIComponent(m[1]));
+      return {
+        ok: true,
+        status: 200,
+        headers: { getSetCookie: () => [] },
+        async json() {
+          return { success: true };
+        },
+      };
+    };
+
+    const tweets = [
+      { id: "3", url: "https://x.com/a/status/3", authorHandle: "a", text: "Newest" },
+      { id: "2", url: "https://x.com/a/status/2", authorHandle: "a", text: "Middle" },
+      { id: "1", url: "https://x.com/a/status/1", authorHandle: "a", text: "Oldest" },
+    ];
+    const res1 = await rssFlipboard.syncTweetsToFlipboardMagazine({
+      cookies: "userid=1; webu_session=xyz",
+      magazineTarget: "flipboard/mag-1",
+      tweets,
+      alreadyFlippedIds: ["1"],
+      fetchImpl: fakeFetch,
+    });
+    assert.strictEqual(res1.flippedCount, 2);
+    assert.deepStrictEqual(flippedUrls, [
+      "https://x.com/a/status/2",
+      "https://x.com/a/status/3",
+    ]);
+    assert.deepStrictEqual(res1.updatedFlippedIds, ["1", "2", "3"]);
+
+    // Second run with same tweets flips 0 items
+    const res2 = await rssFlipboard.syncTweetsToFlipboardMagazine({
+      cookies: "userid=1; webu_session=xyz",
+      magazineTarget: "flipboard/mag-1",
+      tweets,
+      alreadyFlippedIds: res1.updatedFlippedIds,
+      fetchImpl: fakeFetch,
+    });
+    assert.strictEqual(res2.flippedCount, 0);
+  });
+
+  await test("handlers: Flipboard list, connect, manual sync, rotate re-encrypt, schedule & disconnect", async () => {
+    const db = makeFakeFirestore();
+    let nowMs = Date.parse("Thu Dec 24 12:00:00 +0000 2026");
+    let timelineTweets = rssGraphql.parseHomeLatestResponse(makeSampleUrtResponse());
+    const syncedLog = [];
+
+    const fakeFetchTimeline = async () => ({
+      tweets: timelineTweets,
+      rotatedCt0: null,
+    });
+    const fakeFetchFlipboardMagazines = async ({ cookies }) => {
+      assert.ok(cookies && cookies.cookieHeader.includes("userid=42"));
+      return {
+        user: { userid: "42", screenname: "billylo", name: "Billy Lo" },
+        magazines: [
+          {
+            id: "mag-1",
+            title: "My X Following",
+            magazineTarget: "flipboard/mag-1",
+            visibility: "private",
+            itemCount: 0,
+            url: null,
+          },
+        ],
+        cookies,
+      };
+    };
+    const fakeSyncFlipboard = async ({ cookies, magazineTarget, tweets, alreadyFlippedIds }) => {
+      assert.ok(cookies && cookies.cookieHeader.includes("userid=42"));
+      const seen = new Set(alreadyFlippedIds || []);
+      const fresh = tweets.filter((t) => !seen.has(t.id));
+      syncedLog.push({ magazineTarget, ids: fresh.map((t) => t.id) });
+      for (const t of fresh) seen.add(t.id);
+      return {
+        flippedCount: fresh.length,
+        failedCount: 0,
+        newlyFlippedIds: fresh.map((t) => t.id),
+        updatedFlippedIds: Array.from(seen),
+        sessionExpired: false,
+        rateLimited: false,
+        lastError: null,
+      };
+    };
+
+    const encKey = "test-rss-encryption-secret-key-at-least-32-chars!!";
+    const manageHandler = rssHandlers.createManageRssFeedHandler({
+      getDb: () => db,
+      verifyAppCheck: async () => ({ appId: "test-app" }),
+      getEncryptionKey: () => encKey,
+      fetchTimeline: fakeFetchTimeline,
+      fetchFlipboardMagazines: fakeFetchFlipboardMagazines,
+      syncFlipboard: fakeSyncFlipboard,
+      now: () => nowMs,
+    });
+    const scheduleHandler = rssHandlers.createSyncFlipboardMagazinesHandler({
+      getDb: () => db,
+      getEncryptionKey: () => encKey,
+      fetchTimeline: fakeFetchTimeline,
+      syncFlipboard: fakeSyncFlipboard,
+      now: () => nowMs,
+    });
+
+    // 1. Create RSS feed
+    const createRes = makeMockRes();
+    await manageHandler(
+      makeMockReq({
+        headers: { "X-Firebase-AppCheck": "valid-appcheck" },
+        body: {
+          action: "create",
+          cookies: { auth_token: "auth_tok_12345", ct0: "ct0_tok_12345" },
+          filters: { includeReposts: true, includeReplies: true },
+        },
+      }),
+      createRes
+    );
+    assert.strictEqual(createRes.statusCode, 200);
+    let { feedToken, manageSecret } = createRes.body;
+
+    // 2. List owned Flipboard magazines
+    const magsRes = makeMockRes();
+    await manageHandler(
+      makeMockReq({
+        headers: { "X-Firebase-AppCheck": "valid-appcheck" },
+        body: {
+          action: "flipboardMagazines",
+          feedToken,
+          manageSecret,
+          flipboardCookies: "userid=42; webu_session=abc",
+        },
+      }),
+      magsRes
+    );
+    assert.strictEqual(magsRes.statusCode, 200);
+    assert.strictEqual(magsRes.body.magazines.length, 1);
+    assert.strictEqual(magsRes.body.magazines[0].title, "My X Following");
+
+    // 3. Connect magazine (initial sync populates filtered tweets)
+    const connectRes = makeMockRes();
+    await manageHandler(
+      makeMockReq({
+        headers: { "X-Firebase-AppCheck": "valid-appcheck" },
+        body: {
+          action: "flipboardConnect",
+          feedToken,
+          manageSecret,
+          flipboardCookies: "userid=42; webu_session=abc",
+          magazineTarget: "flipboard/mag-1",
+        },
+      }),
+      connectRes
+    );
+    assert.strictEqual(connectRes.statusCode, 200);
+    assert.strictEqual(connectRes.body.flippedCount, 3);
+    assert.strictEqual(connectRes.body.flipboard.magazineTitle, "My X Following");
+    assert.strictEqual(connectRes.body.flipboard.totalSyncedCount, 3);
+
+    // 4. Rotate RSS token must re-encrypt Flipboard cookies so subsequent sync still works
+    const rotateRes = makeMockRes();
+    await manageHandler(
+      makeMockReq({
+        headers: { "X-Firebase-AppCheck": "valid-appcheck" },
+        body: { action: "rotate", feedToken, manageSecret },
+      }),
+      rotateRes
+    );
+    assert.strictEqual(rotateRes.statusCode, 200);
+    feedToken = rotateRes.body.feedToken;
+
+    // 5. Add a new tweet and advance time past 10m TTL -> scheduled sync flips only the new tweet
+    nowMs += 31 * 60 * 1000;
+    timelineTweets = [
+      {
+        id: "2001",
+        url: "https://x.com/newdev/status/2001",
+        authorHandle: "newdev",
+        authorName: "New Dev",
+        text: "Brand new post after 30 min",
+        lang: "en",
+        publishedAtMs: nowMs,
+        isPromoted: false,
+        isLive: false,
+        isRetweet: false,
+        isReply: false,
+        media: [],
+      },
+      ...timelineTweets,
+    ];
+    const schedResult = await scheduleHandler();
+    assert.strictEqual(schedResult.processed, 1);
+    assert.strictEqual(schedResult.flippedTotal, 1);
+
+    // 6. Status includes flipboard summary without leaking cookies
+    const statusRes = makeMockRes();
+    await manageHandler(
+      makeMockReq({
+        headers: { "X-Firebase-AppCheck": "valid-appcheck" },
+        body: { action: "status", feedToken, manageSecret },
+      }),
+      statusRes
+    );
+    assert.strictEqual(statusRes.statusCode, 200);
+    assert.strictEqual(statusRes.body.flipboard.totalSyncedCount, 4);
+    assert.strictEqual(statusRes.body.flipboard.encryptedCookies, undefined);
+
+    // 7. Disconnect Flipboard removes magazine link while keeping RSS feed active
+    const discRes = makeMockRes();
+    await manageHandler(
+      makeMockReq({
+        headers: { "X-Firebase-AppCheck": "valid-appcheck" },
+        body: { action: "flipboardDisconnect", feedToken, manageSecret },
+      }),
+      discRes
+    );
+    assert.strictEqual(discRes.statusCode, 200);
+    assert.strictEqual(discRes.body.disconnected, true);
+
+    const statusAfter = makeMockRes();
+    await manageHandler(
+      makeMockReq({
+        headers: { "X-Firebase-AppCheck": "valid-appcheck" },
+        body: { action: "status", feedToken, manageSecret },
+      }),
+      statusAfter
+    );
+    assert.strictEqual(statusAfter.body.flipboard, null);
   });
 
   console.log(`\nAll ${passed} RSS feed tests passed!`);

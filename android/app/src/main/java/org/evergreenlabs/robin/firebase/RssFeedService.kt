@@ -88,11 +88,57 @@ data class RssCreateResponse(
 )
 
 @Serializable
+data class FlipboardUser(
+    val userid: String? = null,
+    val screenname: String? = null,
+    val name: String? = null,
+)
+
+@Serializable
+data class FlipboardMagazine(
+    val id: String,
+    val title: String,
+    val magazineTarget: String,
+    val visibility: String = "public",
+    val itemCount: Int? = null,
+    val url: String? = null,
+)
+
+@Serializable
+data class FlipboardSummary(
+    val enabled: Boolean = false,
+    val status: String = "active",
+    val userName: String? = null,
+    val magazineId: String? = null,
+    val magazineTarget: String? = null,
+    val magazineTitle: String? = null,
+    val magazineVisibility: String? = null,
+    val lastSyncedAt: Long? = null,
+    val lastSyncedCount: Int? = null,
+    val totalSyncedCount: Int? = null,
+    val lastError: String? = null,
+)
+
+@Serializable
+data class FlipboardMagazinesResponse(
+    val user: FlipboardUser? = null,
+    val magazines: List<FlipboardMagazine> = emptyList(),
+)
+
+@Serializable
+data class FlipboardSyncResponse(
+    val flipboard: FlipboardSummary? = null,
+    val flippedCount: Int? = null,
+    val failedCount: Int? = null,
+)
+
+@Serializable
 data class RssStatusResponse(
     val status: String? = null,
     val lastError: String? = null,
     val lastFetchedAt: Long? = null,
     val itemCount: Int? = null,
+    val flipboard: FlipboardSummary? = null,
 )
 
 @Serializable
@@ -144,6 +190,29 @@ private data class RssTokenActionRequest(
     val action: String,
     val feedToken: String,
     val manageSecret: String,
+)
+
+@Serializable
+private data class FlipboardMagazinesRequest(
+    val action: String = "flipboardMagazines",
+    val feedToken: String,
+    val manageSecret: String,
+    val flipboardCookies: String? = null,
+)
+
+@Serializable
+private data class FlipboardConnectRequest(
+    val action: String = "flipboardConnect",
+    val feedToken: String,
+    val manageSecret: String,
+    val flipboardCookies: String? = null,
+    val magazineTarget: String,
+    val syncNow: Boolean = true,
+)
+
+@Serializable
+private data class FlipboardDisconnectResponse(
+    val disconnected: Boolean? = null,
 )
 
 class RssFeedException(message: String) : Exception(message)
@@ -233,11 +302,47 @@ object RssCredentialVault {
 
 object RssFeedService {
     private const val REQUEST_TIMEOUT_MS = 20_000
+    private const val SYNC_TIMEOUT_MS = 45_000
 
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
         encodeDefaults = true
+    }
+
+    fun extractFlipboardCookies(): String? {
+        val cm = CookieManager.getInstance()
+        cm.flush()
+        val raw = cm.getCookie("https://flipboard.com")?.trim()
+        return raw?.takeIf { it.isNotEmpty() }
+    }
+
+    fun hasFlipboardLoginCookie(): Boolean {
+        val raw = extractFlipboardCookies() ?: return false
+        for (part in raw.split(';')) {
+            val idx = part.indexOf('=')
+            if (idx <= 0) continue
+            val name = part.substring(0, idx).trim()
+            val value = part.substring(idx + 1).trim()
+            if (name == "userid" && value.isNotEmpty() && value != "0") {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun clearFlipboardCookies() {
+        val cm = CookieManager.getInstance()
+        val raw = cm.getCookie("https://flipboard.com") ?: return
+        for (part in raw.split(';')) {
+            val idx = part.indexOf('=')
+            if (idx <= 0) continue
+            val name = part.substring(0, idx).trim()
+            if (name.isEmpty()) continue
+            cm.setCookie("https://flipboard.com", "$name=; Max-Age=0; Path=/; Domain=.flipboard.com")
+            cm.setCookie("https://flipboard.com", "$name=; Max-Age=0; Path=/")
+        }
+        cm.flush()
     }
 
     fun extractXCookies(): RssSessionCookies? {
@@ -389,6 +494,64 @@ object RssFeedService {
         json.decodeFromString<RssDeleteResponse>(resp)
     }
 
+    suspend fun fetchFlipboardMagazines(
+        creds: RssStoredCredentials,
+        flipboardCookies: String?,
+    ): FlipboardMagazinesResponse {
+        val body = json.encodeToString(
+            FlipboardMagazinesRequest(
+                feedToken = creds.feedToken,
+                manageSecret = creds.manageSecret,
+                flipboardCookies = flipboardCookies,
+            ),
+        )
+        val resp = postJson(body)
+        return json.decodeFromString(resp)
+    }
+
+    suspend fun connectFlipboardMagazine(
+        creds: RssStoredCredentials,
+        flipboardCookies: String?,
+        magazineTarget: String,
+        syncNow: Boolean = true,
+    ): FlipboardSyncResponse {
+        val body = json.encodeToString(
+            FlipboardConnectRequest(
+                feedToken = creds.feedToken,
+                manageSecret = creds.manageSecret,
+                flipboardCookies = flipboardCookies,
+                magazineTarget = magazineTarget,
+                syncNow = syncNow,
+            ),
+        )
+        val resp = postJson(body, timeoutMs = SYNC_TIMEOUT_MS)
+        return json.decodeFromString(resp)
+    }
+
+    suspend fun syncFlipboardNow(creds: RssStoredCredentials): FlipboardSyncResponse {
+        val body = json.encodeToString(
+            RssTokenActionRequest(
+                action = "flipboardSync",
+                feedToken = creds.feedToken,
+                manageSecret = creds.manageSecret,
+            ),
+        )
+        val resp = postJson(body, timeoutMs = SYNC_TIMEOUT_MS)
+        return json.decodeFromString(resp)
+    }
+
+    suspend fun disconnectFlipboard(creds: RssStoredCredentials) {
+        val body = json.encodeToString(
+            RssTokenActionRequest(
+                action = "flipboardDisconnect",
+                feedToken = creds.feedToken,
+                manageSecret = creds.manageSecret,
+            ),
+        )
+        val resp = postJson(body)
+        json.decodeFromString<FlipboardDisconnectResponse>(resp)
+    }
+
     private fun parseCookieHeader(raw: String?): Map<String, String> {
         if (raw.isNullOrBlank()) return emptyMap()
         val allowed = setOf("auth_token", "ct0", "twid", "kdt")
@@ -414,7 +577,7 @@ object RssFeedService {
         return "https://us-central1-$projectId.cloudfunctions.net/manageRssFeed"
     }
 
-    private suspend fun postJson(body: String): String {
+    private suspend fun postJson(body: String, timeoutMs: Int = REQUEST_TIMEOUT_MS): String {
         val urlStr = endpointUrl()
         val appCheckToken = runCatching {
             FirebaseAppCheck.getInstance().getAppCheckToken(false).await().token
@@ -425,8 +588,8 @@ object RssFeedService {
                 ?: throw RssFeedException("Could not open connection.")
             try {
                 conn.requestMethod = "POST"
-                conn.connectTimeout = REQUEST_TIMEOUT_MS
-                conn.readTimeout = REQUEST_TIMEOUT_MS
+                conn.connectTimeout = timeoutMs
+                conn.readTimeout = timeoutMs
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json")
                 conn.setRequestProperty("X-Firebase-AppCheck", appCheckToken)

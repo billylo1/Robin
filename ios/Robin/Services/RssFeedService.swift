@@ -79,11 +79,52 @@ struct RssCreateResponse: Decodable, Sendable {
     var lastFetchedAt: Double?
 }
 
+struct FlipboardUser: Codable, Equatable, Sendable {
+    var userid: String?
+    var screenname: String?
+    var name: String?
+}
+
+struct FlipboardMagazine: Codable, Equatable, Identifiable, Sendable {
+    var id: String
+    var title: String
+    var magazineTarget: String
+    var visibility: String
+    var itemCount: Int?
+    var url: String?
+}
+
+struct FlipboardSummary: Codable, Equatable, Sendable {
+    var enabled: Bool
+    var status: String
+    var userName: String?
+    var magazineId: String?
+    var magazineTarget: String?
+    var magazineTitle: String?
+    var magazineVisibility: String?
+    var lastSyncedAt: Double?
+    var lastSyncedCount: Int?
+    var totalSyncedCount: Int?
+    var lastError: String?
+}
+
+struct FlipboardMagazinesResponse: Decodable, Sendable {
+    var user: FlipboardUser?
+    var magazines: [FlipboardMagazine]
+}
+
+struct FlipboardSyncResponse: Decodable, Sendable {
+    var flipboard: FlipboardSummary?
+    var flippedCount: Int?
+    var failedCount: Int?
+}
+
 struct RssStatusResponse: Decodable, Sendable {
     var status: String?
     var lastError: String?
     var lastFetchedAt: Double?
     var itemCount: Int?
+    var flipboard: FlipboardSummary?
 }
 
 struct RssRotateResponse: Decodable, Sendable {
@@ -216,6 +257,49 @@ actor RssFeedService {
             twid: preferred["twid"] ?? fallback["twid"],
             kdt: preferred["kdt"] ?? fallback["kdt"]
         )
+    }
+
+    @MainActor
+    static func extractFlipboardCookies() async -> String? {
+        let cookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
+        var byName: [String: String] = [:]
+        for cookie in cookies {
+            guard !cookie.name.isEmpty, !cookie.value.isEmpty else { continue }
+            let domain = cookie.domain.lowercased()
+            if domain == "flipboard.com" || domain.hasSuffix(".flipboard.com") {
+                byName[cookie.name] = cookie.value
+            }
+        }
+        guard !byName.isEmpty else { return nil }
+        return byName
+            .sorted { $0.key < $1.key }
+            .map { "\($0.key)=\($0.value)" }
+            .joined(separator: "; ")
+    }
+
+    @MainActor
+    static func hasFlipboardLoginCookie() async -> Bool {
+        let cookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
+        for cookie in cookies {
+            let domain = cookie.domain.lowercased()
+            guard domain == "flipboard.com" || domain.hasSuffix(".flipboard.com") else { continue }
+            if cookie.name == "userid", !cookie.value.isEmpty, cookie.value != "0" {
+                return true
+            }
+        }
+        return false
+    }
+
+    @MainActor
+    static func clearFlipboardCookies() async {
+        let store = WKWebsiteDataStore.default().httpCookieStore
+        let cookies = await store.allCookies()
+        for cookie in cookies {
+            let domain = cookie.domain.lowercased()
+            if domain == "flipboard.com" || domain.hasSuffix(".flipboard.com") {
+                await store.deleteCookie(cookie)
+            }
+        }
     }
 
     @MainActor
@@ -353,14 +437,88 @@ actor RssFeedService {
         )
     }
 
-    private func post<Req: Encodable, Resp: Decodable>(_ payload: Req) async throws -> Resp {
+    func fetchFlipboardMagazines(
+        creds: RssStoredCredentials,
+        flipboardCookies: String?
+    ) async throws -> FlipboardMagazinesResponse {
+        struct Body: Encodable {
+            let action = "flipboardMagazines"
+            let feedToken: String
+            let manageSecret: String
+            let flipboardCookies: String?
+        }
+        return try await post(
+            Body(
+                feedToken: creds.feedToken,
+                manageSecret: creds.manageSecret,
+                flipboardCookies: flipboardCookies
+            )
+        )
+    }
+
+    func connectFlipboardMagazine(
+        creds: RssStoredCredentials,
+        flipboardCookies: String?,
+        magazineTarget: String,
+        syncNow: Bool = true
+    ) async throws -> FlipboardSyncResponse {
+        struct Body: Encodable {
+            let action = "flipboardConnect"
+            let feedToken: String
+            let manageSecret: String
+            let flipboardCookies: String?
+            let magazineTarget: String
+            let syncNow: Bool
+        }
+        return try await post(
+            Body(
+                feedToken: creds.feedToken,
+                manageSecret: creds.manageSecret,
+                flipboardCookies: flipboardCookies,
+                magazineTarget: magazineTarget,
+                syncNow: syncNow
+            ),
+            timeout: 45.0
+        )
+    }
+
+    func syncFlipboardNow(creds: RssStoredCredentials) async throws -> FlipboardSyncResponse {
+        struct Body: Encodable {
+            let action = "flipboardSync"
+            let feedToken: String
+            let manageSecret: String
+        }
+        return try await post(
+            Body(feedToken: creds.feedToken, manageSecret: creds.manageSecret),
+            timeout: 45.0
+        )
+    }
+
+    func disconnectFlipboard(creds: RssStoredCredentials) async throws {
+        struct Body: Encodable {
+            let action = "flipboardDisconnect"
+            let feedToken: String
+            let manageSecret: String
+        }
+        struct DisconnectResp: Decodable {
+            let disconnected: Bool?
+        }
+        let _: DisconnectResp = try await post(
+            Body(feedToken: creds.feedToken, manageSecret: creds.manageSecret)
+        )
+    }
+
+    private func post<Req: Encodable, Resp: Decodable>(
+        _ payload: Req,
+        timeout: TimeInterval = RssFeedService.requestTimeout
+    ) async throws -> Resp {
         guard let url = Self.endpointURL() else {
             throw RssFeedError.notConfigured
         }
         let appCheckToken = try await AppCheck.appCheck().token(forcingRefresh: false)
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = Self.requestTimeout
+        request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(appCheckToken.token, forHTTPHeaderField: "X-Firebase-AppCheck")
         request.httpBody = try JSONEncoder().encode(payload)

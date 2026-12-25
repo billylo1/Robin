@@ -696,10 +696,11 @@ exports.factCheckTweet = onRequest(
   }
 );
 
-const { manageRssFeed, getRssFeed } = require("./rss/handlers");
+const { manageRssFeed, getRssFeed, syncFlipboardMagazines } = require("./rss/handlers");
 
 exports.manageRssFeed = manageRssFeed;
 exports.getRssFeed = getRssFeed;
+exports.syncFlipboardMagazines = syncFlipboardMagazines;
 
 exports._internal = {
   DEFAULT_DECISION_MODEL,

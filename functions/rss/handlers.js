@@ -1,6 +1,7 @@
 "use strict";
 
 const { onRequest } = require("firebase-functions/v2/https");
+const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { defineSecret } = require("firebase-functions/params");
 const { getAppCheck } = require("firebase-admin/app-check");
 const { getFirestore } = require("firebase-admin/firestore");
@@ -20,6 +21,12 @@ const {
   fetchHomeLatestTimeline,
 } = require("./x-graphql");
 const { buildRssXml, computeWeakEtag } = require("./xml");
+const {
+  FlipboardError,
+  sanitizeFlipboardCookies,
+  fetchFlipboardUserAndMagazines,
+  syncTweetsToFlipboardMagazine,
+} = require("./flipboard");
 
 const rssEncryptionKey = defineSecret("RSS_ENCRYPTION_KEY");
 
@@ -28,7 +35,31 @@ const META_COLLECTION_NAME = "rssMeta";
 const META_GQL_DOC_ID = "homeLatestGql";
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const ERROR_BACKOFF_MS = 2 * 60 * 1000;
+const FLIPBOARD_MANUAL_REFRESH_MIN_AGE_MS = 2 * 60 * 1000;
 const TOKEN_RE = /^[A-Za-z0-9_-]{32,128}$/;
+
+function flipboardAad(tokenHash) {
+  return `${tokenHash}:flipboard`;
+}
+
+function formatFlipboardSummary(flipboard) {
+  if (!flipboard || typeof flipboard !== "object" || !flipboard.enabled) {
+    return null;
+  }
+  return {
+    enabled: true,
+    status: flipboard.status || "active",
+    userName: flipboard.userName || null,
+    magazineId: flipboard.magazineId || null,
+    magazineTarget: flipboard.magazineTarget || null,
+    magazineTitle: flipboard.magazineTitle || null,
+    magazineVisibility: flipboard.magazineVisibility || "public",
+    lastSyncedAt: flipboard.lastSyncedAt || null,
+    lastSyncedCount: Number(flipboard.lastSyncedCount) || 0,
+    totalSyncedCount: Number(flipboard.totalSyncedCount) || 0,
+    lastError: flipboard.lastError || null,
+  };
+}
 
 async function loadSharedGqlMeta(db) {
   try {
@@ -129,6 +160,9 @@ function createManageRssFeedHandler(deps = {}) {
   const verifyAppCheck = deps.verifyAppCheck || ((token) => getAppCheck().verifyToken(token));
   const getEncryptionKey = deps.getEncryptionKey || (() => rssEncryptionKey.value());
   const fetchTimeline = deps.fetchTimeline || fetchHomeLatestTimeline;
+  const fetchFlipboardMagazines =
+    deps.fetchFlipboardMagazines || fetchFlipboardUserAndMagazines;
+  const syncFlipboard = deps.syncFlipboard || syncTweetsToFlipboardMagazine;
   const now = deps.now || (() => Date.now());
 
   return async function handleManageRssFeed(req, res) {
@@ -256,6 +290,7 @@ function createManageRssFeedHandler(deps = {}) {
           lastFetchedAt: data.lastFetchedAt || null,
           itemCount: filteredCount,
           filters,
+          flipboard: formatFlipboardSummary(data.flipboard),
         });
         return;
       }
@@ -344,6 +379,17 @@ function createManageRssFeedHandler(deps = {}) {
           encryptedCookies: encryptCookies(cookies, encKey, newTokenHash),
           updatedAt: ts,
         };
+        if (data.flipboard && data.flipboard.encryptedCookies) {
+          const fbCookies = decryptCookies(
+            data.flipboard.encryptedCookies,
+            encKey,
+            flipboardAad(tokenHash)
+          );
+          newDoc.flipboard = {
+            ...data.flipboard,
+            encryptedCookies: encryptCookies(fbCookies, encKey, flipboardAad(newTokenHash)),
+          };
+        }
 
         const batch = db.batch();
         batch.set(db.collection(COLLECTION_NAME).doc(newTokenHash), newDoc);
@@ -362,6 +408,257 @@ function createManageRssFeedHandler(deps = {}) {
       if (action === "delete") {
         await ref.delete();
         res.status(200).json({ deleted: true });
+        return;
+      }
+
+      if (action === "flipboardMagazines") {
+        let fbCookies = sanitizeFlipboardCookies(body.flipboardCookies);
+        if (!fbCookies && data.flipboard && data.flipboard.encryptedCookies) {
+          try {
+            fbCookies = sanitizeFlipboardCookies(
+              decryptCookies(data.flipboard.encryptedCookies, encKey, flipboardAad(tokenHash))
+            );
+          } catch (_) {
+            fbCookies = null;
+          }
+        }
+        if (!fbCookies) {
+          res.status(401).json({ error: "Sign in to Flipboard first to list your magazines." });
+          return;
+        }
+        try {
+          const result = await fetchFlipboardMagazines({ cookies: fbCookies });
+          res.status(200).json({
+            user: result.user,
+            magazines: result.magazines,
+          });
+        } catch (err) {
+          if (err instanceof FlipboardError && err.code === "SESSION_EXPIRED") {
+            res.status(401).json({ error: err.message });
+            return;
+          }
+          res.status(502).json({ error: "Could not load Flipboard magazines right now. Please try again." });
+        }
+        return;
+      }
+
+      if (action === "flipboardConnect") {
+        let fbCookies = sanitizeFlipboardCookies(body.flipboardCookies);
+        if (!fbCookies && data.flipboard && data.flipboard.encryptedCookies) {
+          try {
+            fbCookies = sanitizeFlipboardCookies(
+              decryptCookies(data.flipboard.encryptedCookies, encKey, flipboardAad(tokenHash))
+            );
+          } catch (_) {
+            fbCookies = null;
+          }
+        }
+        if (!fbCookies) {
+          res.status(401).json({ error: "Sign in to Flipboard first to connect a magazine." });
+          return;
+        }
+
+        const requestedTarget = String(
+          body.magazineTarget || (body.magazine && body.magazine.magazineTarget) || ""
+        ).trim();
+        if (!requestedTarget) {
+          res.status(400).json({ error: "Please select a Flipboard magazine." });
+          return;
+        }
+
+        let fbInfo;
+        try {
+          fbInfo = await fetchFlipboardMagazines({ cookies: fbCookies });
+        } catch (err) {
+          if (err instanceof FlipboardError && err.code === "SESSION_EXPIRED") {
+            res.status(401).json({ error: err.message });
+            return;
+          }
+          res.status(502).json({ error: "Could not verify Flipboard account right now. Please try again." });
+          return;
+        }
+
+        const ownedMag = fbInfo.magazines.find((m) => m.magazineTarget === requestedTarget);
+        if (!ownedMag) {
+          res.status(400).json({ error: "Selected magazine was not found in your Flipboard account." });
+          return;
+        }
+
+        const ts = now();
+        const prevFb = data.flipboard || {};
+        const sameMagazine = prevFb.magazineTarget === ownedMag.magazineTarget;
+        const effectiveFbCookies = fbInfo.cookies || fbCookies;
+        const alreadyFlippedIds = sameMagazine && Array.isArray(prevFb.flippedTweetIds)
+          ? prevFb.flippedTweetIds
+          : [];
+
+        const filters = normalizeFeedFilters(data.filters);
+        const filteredTweets = applyFeedFilters(data.cachedTweets || [], filters);
+        const shouldSyncNow = body.syncNow !== false;
+
+        let syncResult = {
+          flippedCount: 0,
+          failedCount: 0,
+          updatedFlippedIds: alreadyFlippedIds,
+          sessionExpired: false,
+          lastError: null,
+        };
+        if (shouldSyncNow && filteredTweets.length > 0) {
+          try {
+            syncResult = await syncFlipboard({
+              cookies: effectiveFbCookies,
+              magazineTarget: ownedMag.magazineTarget,
+              tweets: filteredTweets,
+              alreadyFlippedIds,
+            });
+          } catch (err) {
+            syncResult.lastError = err && err.message ? err.message : "Initial Flipboard sync failed";
+          }
+        }
+
+        const prevTotal = sameMagazine ? Number(prevFb.totalSyncedCount) || 0 : 0;
+        const flipboardDoc = {
+          enabled: true,
+          status: syncResult.sessionExpired ? "expired" : "active",
+          userName: fbInfo.user.screenname || fbInfo.user.name || null,
+          magazineId: ownedMag.id,
+          magazineTarget: ownedMag.magazineTarget,
+          magazineTitle: ownedMag.title,
+          magazineVisibility: ownedMag.visibility,
+          encryptedCookies: encryptCookies(effectiveFbCookies, encKey, flipboardAad(tokenHash)),
+          flippedTweetIds: syncResult.updatedFlippedIds,
+          lastSyncedAt: shouldSyncNow ? ts : prevFb.lastSyncedAt || null,
+          lastSyncedCount: syncResult.flippedCount,
+          totalSyncedCount: prevTotal + syncResult.flippedCount,
+          lastError: syncResult.lastError || null,
+        };
+
+        await ref.update({
+          flipboard: flipboardDoc,
+          updatedAt: ts,
+        });
+
+        res.status(200).json({
+          flipboard: formatFlipboardSummary(flipboardDoc),
+          flippedCount: syncResult.flippedCount,
+          failedCount: syncResult.failedCount,
+        });
+        return;
+      }
+
+      if (action === "flipboardSync") {
+        const fb = data.flipboard;
+        if (!fb || !fb.enabled || !fb.magazineTarget || !fb.encryptedCookies) {
+          res.status(400).json({ error: "No Flipboard magazine is connected." });
+          return;
+        }
+
+        let fbCookies;
+        try {
+          fbCookies = decryptCookies(fb.encryptedCookies, encKey, flipboardAad(tokenHash));
+        } catch (_) {
+          res.status(401).json({ error: "Flipboard session could not be read. Please reconnect Flipboard." });
+          return;
+        }
+
+        const ts = now();
+        let tweets = Array.isArray(data.cachedTweets) ? data.cachedTweets : [];
+        let xStatus = data.status || "active";
+        const lastFetchedAt = Number(data.lastFetchedAt) || 0;
+        const docUpdates = { updatedAt: ts };
+
+        if (xStatus === "active" && (tweets.length === 0 || ts - lastFetchedAt >= FLIPBOARD_MANUAL_REFRESH_MIN_AGE_MS)) {
+          try {
+            const xCookies = decryptCookies(data.encryptedCookies, encKey, tokenHash);
+            const sharedGqlMeta = await loadSharedGqlMeta(db);
+            const result = await fetchTimeline({
+              cookies: xCookies,
+              clientGqlMeta: data.gqlMeta || null,
+              sharedGqlMeta,
+            });
+            tweets = result.tweets;
+            docUpdates.cachedTweets = tweets;
+            docUpdates.lastFetchedAt = ts;
+            docUpdates.lastAttemptAt = ts;
+            docUpdates.status = "active";
+            docUpdates.lastError = null;
+            if (result.usedGqlMeta) {
+              docUpdates.gqlMeta = result.usedGqlMeta;
+              await saveSharedGqlMeta(db, result.usedGqlMeta, ts);
+            }
+            if (result.rotatedCt0) {
+              docUpdates.encryptedCookies = encryptCookies(
+                { ...xCookies, ct0: result.rotatedCt0 },
+                encKey,
+                tokenHash
+              );
+            }
+          } catch (err) {
+            if (err instanceof XGraphQLError && err.code === "SESSION_EXPIRED") {
+              xStatus = "expired";
+              docUpdates.status = "expired";
+              docUpdates.lastError = "session_expired";
+              docUpdates.lastAttemptAt = ts;
+            }
+          }
+        }
+
+        if (xStatus === "expired") {
+          await ref.update(docUpdates);
+          res.status(401).json({ error: "X session expired. Tap Refresh Session in Robin first." });
+          return;
+        }
+
+        const filters = normalizeFeedFilters(data.filters);
+        const filteredTweets = applyFeedFilters(tweets, filters);
+        let syncResult;
+        try {
+          syncResult = await syncFlipboard({
+            cookies: fbCookies,
+            magazineTarget: fb.magazineTarget,
+            tweets: filteredTweets,
+            alreadyFlippedIds: fb.flippedTweetIds || [],
+          });
+        } catch (err) {
+          res.status(502).json({ error: err && err.message ? err.message : "Flipboard sync failed." });
+          return;
+        }
+
+        const updatedFb = {
+          ...fb,
+          status: syncResult.sessionExpired ? "expired" : "active",
+          flippedTweetIds: syncResult.updatedFlippedIds,
+          lastSyncedAt: ts,
+          lastSyncedCount: syncResult.flippedCount,
+          totalSyncedCount: (Number(fb.totalSyncedCount) || 0) + syncResult.flippedCount,
+          lastError: syncResult.lastError || null,
+        };
+        docUpdates.flipboard = updatedFb;
+        await ref.update(docUpdates);
+
+        if (syncResult.sessionExpired) {
+          res.status(401).json({
+            error: "Flipboard session expired. Please reconnect Flipboard.",
+            flipboard: formatFlipboardSummary(updatedFb),
+          });
+          return;
+        }
+
+        res.status(200).json({
+          flipboard: formatFlipboardSummary(updatedFb),
+          flippedCount: syncResult.flippedCount,
+          failedCount: syncResult.failedCount,
+        });
+        return;
+      }
+
+      if (action === "flipboardDisconnect") {
+        const ts = now();
+        await ref.update({
+          flipboard: null,
+          updatedAt: ts,
+        });
+        res.status(200).json({ disconnected: true });
         return;
       }
 
@@ -528,12 +825,144 @@ const getRssFeed = onRequest(
   createGetRssFeedHandler()
 );
 
+function createSyncFlipboardMagazinesHandler(deps = {}) {
+  const getDb = deps.getDb || (() => getFirestore());
+  const getEncryptionKey = deps.getEncryptionKey || (() => rssEncryptionKey.value());
+  const fetchTimeline = deps.fetchTimeline || fetchHomeLatestTimeline;
+  const syncFlipboard = deps.syncFlipboard || syncTweetsToFlipboardMagazine;
+  const now = deps.now || (() => Date.now());
+  const cacheTtlMs = deps.cacheTtlMs || CACHE_TTL_MS;
+
+  return async function handleSyncFlipboardMagazines() {
+    const encKey = getEncryptionKey();
+    if (!encKey) {
+      console.warn("syncFlipboardMagazines skipped: RSS_ENCRYPTION_KEY not configured");
+      return { processed: 0, flippedTotal: 0 };
+    }
+
+    const db = getDb();
+    const snap = await db
+      .collection(COLLECTION_NAME)
+      .where("flipboard.enabled", "==", true)
+      .get();
+
+    const sharedGqlMeta = await loadSharedGqlMeta(db);
+    let processed = 0;
+    let flippedTotal = 0;
+
+    for (const doc of snap.docs) {
+      const tokenHash = doc.id;
+      const data = doc.data() || {};
+      const fb = data.flipboard;
+      if (!fb || !fb.enabled || !fb.magazineTarget || !fb.encryptedCookies) continue;
+      if (data.status === "expired" || fb.status === "expired") continue;
+
+      processed++;
+      const ts = now();
+      let tweets = Array.isArray(data.cachedTweets) ? data.cachedTweets : [];
+      const lastFetchedAt = Number(data.lastFetchedAt) || 0;
+      const docUpdates = { updatedAt: ts };
+
+      if (tweets.length === 0 || ts - lastFetchedAt >= cacheTtlMs) {
+        try {
+          const xCookies = decryptCookies(data.encryptedCookies, encKey, tokenHash);
+          const result = await fetchTimeline({
+            cookies: xCookies,
+            clientGqlMeta: data.gqlMeta || null,
+            sharedGqlMeta,
+          });
+          tweets = result.tweets;
+          docUpdates.cachedTweets = tweets;
+          docUpdates.lastFetchedAt = ts;
+          docUpdates.lastAttemptAt = ts;
+          docUpdates.status = "active";
+          docUpdates.lastError = null;
+          if (result.usedGqlMeta) {
+            docUpdates.gqlMeta = result.usedGqlMeta;
+            await saveSharedGqlMeta(db, result.usedGqlMeta, ts);
+          }
+          if (result.rotatedCt0) {
+            docUpdates.encryptedCookies = encryptCookies(
+              { ...xCookies, ct0: result.rotatedCt0 },
+              encKey,
+              tokenHash
+            );
+          }
+        } catch (err) {
+          if (err instanceof XGraphQLError && err.code === "SESSION_EXPIRED") {
+            docUpdates.status = "expired";
+            docUpdates.lastError = "session_expired";
+            docUpdates.lastAttemptAt = ts;
+            await doc.ref.update(docUpdates);
+            continue;
+          }
+          console.warn(
+            `syncFlipboardMagazines X refresh failed for ${tokenHash.slice(0, 8)}:`,
+            err && err.message
+          );
+        }
+      }
+
+      let fbCookies;
+      try {
+        fbCookies = decryptCookies(fb.encryptedCookies, encKey, flipboardAad(tokenHash));
+      } catch (err) {
+        console.warn(`syncFlipboardMagazines cookie decrypt failed for ${tokenHash.slice(0, 8)}`);
+        continue;
+      }
+
+      const filters = normalizeFeedFilters(data.filters);
+      const filteredTweets = applyFeedFilters(tweets, filters);
+      try {
+        const syncResult = await syncFlipboard({
+          cookies: fbCookies,
+          magazineTarget: fb.magazineTarget,
+          tweets: filteredTweets,
+          alreadyFlippedIds: fb.flippedTweetIds || [],
+        });
+        flippedTotal += syncResult.flippedCount;
+        docUpdates.flipboard = {
+          ...fb,
+          status: syncResult.sessionExpired ? "expired" : "active",
+          flippedTweetIds: syncResult.updatedFlippedIds,
+          lastSyncedAt: ts,
+          lastSyncedCount: syncResult.flippedCount,
+          totalSyncedCount: (Number(fb.totalSyncedCount) || 0) + syncResult.flippedCount,
+          lastError: syncResult.lastError || null,
+        };
+        await doc.ref.update(docUpdates);
+      } catch (err) {
+        console.warn(
+          `syncFlipboardMagazines flip failed for ${tokenHash.slice(0, 8)}:`,
+          err && err.message
+        );
+      }
+    }
+
+    return { processed, flippedTotal };
+  };
+}
+
+const syncFlipboardMagazines = onSchedule(
+  {
+    schedule: "every 30 minutes",
+    region: "us-central1",
+    memory: "256MiB",
+    timeoutSeconds: 180,
+    secrets: [rssEncryptionKey],
+  },
+  createSyncFlipboardMagazinesHandler()
+);
+
 module.exports = {
   rssEncryptionKey,
   manageRssFeed,
   getRssFeed,
+  syncFlipboardMagazines,
   createManageRssFeedHandler,
   createGetRssFeedHandler,
+  createSyncFlipboardMagazinesHandler,
+  formatFlipboardSummary,
   extractTokenFromRequest,
   buildPublicFeedUrl,
   CACHE_TTL_MS,

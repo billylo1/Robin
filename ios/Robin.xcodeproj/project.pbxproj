@@ -17,6 +17,7 @@
 		2D0D65378B377D50C32340F6 /* x-filter in Resources */ = {isa = PBXBuildFile; fileRef = E75FB2F5E8DDB326576ED11A /* x-filter */; };
 		2F0B748675EE80D16A7A793D /* GoogleService-Info.plist.example in Resources */ = {isa = PBXBuildFile; fileRef = 49EFEAC458C276D5FDAC0BA2 /* GoogleService-Info.plist.example */; };
 		356D328289FE5C68CDE749FC /* XWebFeedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A4A4F8D71519826FEF4FF3E /* XWebFeedView.swift */; };
+		3BCABD2616BAAFBC4432E89D /* FlipboardConnectSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A872F888D35234F29A1331C9 /* FlipboardConnectSheet.swift */; };
 		3D3E3C51C2C69DAC54B0C864 /* FilterSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8CA8F1B419AE854F52735B9 /* FilterSettings.swift */; };
 		3DEC86FC9CA6D15037832DD8 /* Aptabase in Frameworks */ = {isa = PBXBuildFile; productRef = FC3BD1272CFA4CAE2B8484CA /* Aptabase */; };
 		4EF3D8A6203B361B3B274174 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 085F0DD1E0B83BDAD26B9ED5 /* RootView.swift */; };
@@ -58,6 +59,7 @@
 		5A4A4F8D71519826FEF4FF3E /* XWebFeedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XWebFeedView.swift; sourceTree = "<group>"; };
 		5BE7893946000DB805920BB6 /* RobinRelease.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = RobinRelease.entitlements; sourceTree = "<group>"; };
 		91B70D49F5E425FA5282F0B7 /* InfoSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InfoSheet.swift; sourceTree = "<group>"; };
+		A872F888D35234F29A1331C9 /* FlipboardConnectSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlipboardConnectSheet.swift; sourceTree = "<group>"; };
 		B8CA8F1B419AE854F52735B9 /* FilterSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilterSettings.swift; sourceTree = "<group>"; };
 		B933C1F343BE54FC7BC50E32 /* FeedQualityService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedQualityService.swift; sourceTree = "<group>"; };
 		BA9ACBC7058B4C8B4B67C69B /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -72,7 +74,7 @@
 		E7DCF4F26AAD3D386F5BCCD7 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
 		F3E22E8D646E250837757F79 /* Robin.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Robin.entitlements; sourceTree = "<group>"; };
 		FB76E59A7154998AEA2DEA8E /* Robin.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Robin.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		"TEMP_BB4CF7BE-A6CD-445C-B12D-6745A9CB7704" /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
+		"TEMP_F6EEDE54-FF02-4F14-9DA9-64BC833BE44E" /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -151,6 +153,7 @@
 			isa = PBXGroup;
 			children = (
 				E54E8F1895D30C6A6ABFE3D8 /* FactCheckResultSheet.swift */,
+				A872F888D35234F29A1331C9 /* FlipboardConnectSheet.swift */,
 				91B70D49F5E425FA5282F0B7 /* InfoSheet.swift */,
 				085F0DD1E0B83BDAD26B9ED5 /* RootView.swift */,
 				5A4A4F8D71519826FEF4FF3E /* XWebFeedView.swift */,
@@ -192,10 +195,10 @@
 			path = Resources;
 			sourceTree = "<group>";
 		};
-		"TEMP_45EED131-6B23-48E5-A776-32BEA0F56E64" /* ios */ = {
+		"TEMP_20B4DC96-DB30-4510-8F87-79128AF33D4D" /* ios */ = {
 			isa = PBXGroup;
 			children = (
-				"TEMP_BB4CF7BE-A6CD-445C-B12D-6745A9CB7704" /* Config.xcconfig */,
+				"TEMP_F6EEDE54-FF02-4F14-9DA9-64BC833BE44E" /* Config.xcconfig */,
 			);
 			path = ios;
 			sourceTree = "<group>";
@@ -297,6 +300,7 @@
 				3D3E3C51C2C69DAC54B0C864 /* FilterSettings.swift in Sources */,
 				21AF53957E8BD976EBDCAA0A /* FilterSettingsStore.swift in Sources */,
 				5D91EBCA6116C82654209223 /* FirebaseBootstrap.swift in Sources */,
+				3BCABD2616BAAFBC4432E89D /* FlipboardConnectSheet.swift in Sources */,
 				68D2DBA83EDAF729DE20F8B7 /* FontScale.swift in Sources */,
 				A4838BFD38DA06D7A5F4DE99 /* GenerativeAIService.swift in Sources */,
 				A3EFB175BBB679FFF946C8A1 /* InfoSheet.swift in Sources */,
@@ -368,7 +372,7 @@
 		};
 		C47C3DAB46D9040153520C7E /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_BB4CF7BE-A6CD-445C-B12D-6745A9CB7704" /* Config.xcconfig */;
+			baseConfigurationReference = "TEMP_F6EEDE54-FF02-4F14-9DA9-64BC833BE44E" /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -426,7 +430,7 @@
 		};
 		D80246C00E14E3392654CD99 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_BB4CF7BE-A6CD-445C-B12D-6745A9CB7704" /* Config.xcconfig */;
+			baseConfigurationReference = "TEMP_F6EEDE54-FF02-4F14-9DA9-64BC833BE44E" /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;

@@ -11,6 +11,7 @@ final class RssFeedStore {
     private static let itemCountKey = "robin:rss:itemCount:v1"
     private static let includeRepostsKey = "robin:rss:includeReposts:v1"
     private static let includeRepliesKey = "robin:rss:includeReplies:v1"
+    private static let flipboardSummaryKey = "robin:rss:flipboardSummary:v1"
 
     private let defaults: UserDefaults
     private var filterSyncTask: Task<Void, Never>?
@@ -23,6 +24,11 @@ final class RssFeedStore {
     var includeReplies: Bool
     var isBusy = false
     var errorMessage: String?
+
+    var flipboard: FlipboardSummary?
+    var isFlipboardBusy = false
+    var flipboardErrorMessage: String?
+    var flipboardSyncNotice: String?
 
     var isActive: Bool {
         feedUrl != nil && RssFeedKeychain.load() != nil
@@ -42,6 +48,13 @@ final class RssFeedStore {
         self.itemCount = defaults.object(forKey: Self.itemCountKey) as? Int
         self.includeReposts = defaults.object(forKey: Self.includeRepostsKey) as? Bool ?? true
         self.includeReplies = defaults.object(forKey: Self.includeRepliesKey) as? Bool ?? true
+        if self.feedUrl != nil,
+           let raw = defaults.data(forKey: Self.flipboardSummaryKey),
+           let decoded = try? JSONDecoder().decode(FlipboardSummary.self, from: raw) {
+            self.flipboard = decoded
+        } else {
+            self.flipboard = nil
+        }
     }
 
     func createFeed(filterSettings: FilterSettings, webView: WKWebView?) async {
@@ -172,8 +185,94 @@ final class RssFeedStore {
                 lastFetchedMs: resp.lastFetchedAt,
                 itemCount: resp.itemCount
             )
+            applyFlipboard(resp.flipboard)
         } catch {
             // Non-blocking status check on Settings open.
+        }
+    }
+
+    func fetchFlipboardMagazines(flipboardCookies: String?) async throws -> FlipboardMagazinesResponse {
+        guard let creds = RssFeedKeychain.load() else {
+            throw RssFeedError.missingCredentials
+        }
+        return try await RssFeedService.shared.fetchFlipboardMagazines(
+            creds: creds,
+            flipboardCookies: flipboardCookies
+        )
+    }
+
+    func connectFlipboardMagazine(
+        magazineTarget: String,
+        flipboardCookies: String?
+    ) async throws {
+        guard let creds = RssFeedKeychain.load() else {
+            throw RssFeedError.missingCredentials
+        }
+        isFlipboardBusy = true
+        flipboardErrorMessage = nil
+        flipboardSyncNotice = nil
+        defer { isFlipboardBusy = false }
+
+        do {
+            let resp = try await RssFeedService.shared.connectFlipboardMagazine(
+                creds: creds,
+                flipboardCookies: flipboardCookies,
+                magazineTarget: magazineTarget,
+                syncNow: true
+            )
+            applyFlipboard(resp.flipboard)
+            let count = resp.flippedCount ?? 0
+            flipboardSyncNotice = count > 0
+                ? "Added \(count) \(count == 1 ? "post" : "posts") to \(resp.flipboard?.magazineTitle ?? "magazine")."
+                : "Connected to \(resp.flipboard?.magazineTitle ?? "magazine"). New posts will sync automatically."
+            Analytics.track("rss_flipboard_connected")
+        } catch {
+            flipboardErrorMessage = error.localizedDescription
+            throw error
+        }
+    }
+
+    func syncFlipboardNow() async {
+        guard !isFlipboardBusy else { return }
+        guard let creds = RssFeedKeychain.load() else {
+            flipboardErrorMessage = RssFeedError.missingCredentials.localizedDescription
+            return
+        }
+        isFlipboardBusy = true
+        flipboardErrorMessage = nil
+        flipboardSyncNotice = nil
+        defer { isFlipboardBusy = false }
+
+        do {
+            let resp = try await RssFeedService.shared.syncFlipboardNow(creds: creds)
+            applyFlipboard(resp.flipboard)
+            let count = resp.flippedCount ?? 0
+            flipboardSyncNotice = count > 0
+                ? "Added \(count) new \(count == 1 ? "post" : "posts")."
+                : "Magazine is already up to date."
+            Analytics.track("rss_flipboard_synced")
+        } catch {
+            flipboardErrorMessage = error.localizedDescription
+        }
+    }
+
+    func disconnectFlipboard() async {
+        guard !isFlipboardBusy else { return }
+        guard let creds = RssFeedKeychain.load() else {
+            applyFlipboard(nil)
+            return
+        }
+        isFlipboardBusy = true
+        flipboardErrorMessage = nil
+        flipboardSyncNotice = nil
+        defer { isFlipboardBusy = false }
+
+        do {
+            try await RssFeedService.shared.disconnectFlipboard(creds: creds)
+            applyFlipboard(nil)
+            Analytics.track("rss_flipboard_disconnected")
+        } catch {
+            flipboardErrorMessage = error.localizedDescription
         }
     }
 
@@ -250,6 +349,15 @@ final class RssFeedStore {
         }
     }
 
+    private func applyFlipboard(_ summary: FlipboardSummary?) {
+        self.flipboard = summary
+        if let summary, let data = try? JSONEncoder().encode(summary) {
+            defaults.set(data, forKey: Self.flipboardSummaryKey)
+        } else {
+            defaults.removeObject(forKey: Self.flipboardSummaryKey)
+        }
+    }
+
     private func clearLocalState() {
         RssFeedKeychain.clear()
         feedUrl = nil
@@ -257,9 +365,13 @@ final class RssFeedStore {
         lastFetchedAt = nil
         itemCount = nil
         errorMessage = nil
+        flipboard = nil
+        flipboardErrorMessage = nil
+        flipboardSyncNotice = nil
         defaults.removeObject(forKey: Self.feedUrlKey)
         defaults.removeObject(forKey: Self.statusKey)
         defaults.removeObject(forKey: Self.lastFetchedKey)
         defaults.removeObject(forKey: Self.itemCountKey)
+        defaults.removeObject(forKey: Self.flipboardSummaryKey)
     }
 }

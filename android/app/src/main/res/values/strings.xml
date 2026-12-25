@@ -102,4 +102,27 @@
     <string name="rss_feed_delete_title">Delete Following RSS Feed?</string>
     <string name="rss_feed_delete_message">This permanently deletes your encrypted X session and disables your RSS link.</string>
     <string name="rss_feed_cancel">Cancel</string>
+    <string name="flipboard_section_label">Flipboard Magazine</string>
+    <string name="flipboard_connected_magazine">Connected Magazine</string>
+    <string name="flipboard_status_reconnect">Reconnect needed</string>
+    <string name="flipboard_synced_count">%1$d %2$s synced</string>
+    <string name="flipboard_sync_now">Sync Now</string>
+    <string name="flipboard_change">Change</string>
+    <string name="flipboard_reconnect">Reconnect</string>
+    <string name="flipboard_disconnect">Disconnect Flipboard</string>
+    <string name="flipboard_disconnect_title">Disconnect Flipboard Magazine?</string>
+    <string name="flipboard_disconnect_message">Robin will stop adding posts to your Flipboard magazine and delete your stored Flipboard session. Your RSS link will keep working.</string>
+    <string name="flipboard_connect_button">Populate a Flipboard Magazine…</string>
+    <string name="flipboard_sign_in_title">Sign in to Flipboard</string>
+    <string name="flipboard_select_magazine_title">Select Magazine</string>
+    <string name="flipboard_switch_account">Switch Account</string>
+    <string name="flipboard_loading_magazines">Loading your Flipboard magazines…</string>
+    <string name="flipboard_signed_in_as">Signed in as @%1$s</string>
+    <string name="flipboard_no_magazines_title">No Flipboard magazines found</string>
+    <string name="flipboard_no_magazines_message">Create a magazine in Flipboard first, then tap Refresh List.</string>
+    <string name="flipboard_refresh_list">Refresh List</string>
+    <string name="flipboard_visibility_private">Private</string>
+    <string name="flipboard_visibility_public">Public</string>
+    <string name="flipboard_selected_badge">Selected</string>
+    <string name="flipboard_sync_footer">Robin will populate the selected magazine with posts from your X Following feed and sync new posts automatically every 30 minutes.</string>
 </resources>

@@ -10,7 +10,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.evergreenlabs.robin.Analytics
+import org.evergreenlabs.robin.firebase.FlipboardMagazinesResponse
+import org.evergreenlabs.robin.firebase.FlipboardSummary
 import org.evergreenlabs.robin.firebase.RssCredentialVault
 import org.evergreenlabs.robin.firebase.RssFeedFiltersPayload
 import org.evergreenlabs.robin.firebase.RssFeedService
@@ -26,6 +30,10 @@ data class RssFeedUiState(
     val includeReplies: Boolean = true,
     val isBusy: Boolean = false,
     val errorMessage: String? = null,
+    val flipboard: FlipboardSummary? = null,
+    val isFlipboardBusy: Boolean = false,
+    val flipboardErrorMessage: String? = null,
+    val flipboardSyncNotice: String? = null,
 ) {
     val isActive: Boolean get() = !feedUrl.isNullOrBlank()
 }
@@ -39,6 +47,12 @@ class RssFeedStore(context: Context) {
         private const val KEY_ITEM_COUNT = "item_count"
         private const val KEY_INCLUDE_REPOSTS = "include_reposts"
         private const val KEY_INCLUDE_REPLIES = "include_replies"
+        private const val KEY_FLIPBOARD_SUMMARY = "flipboard_summary"
+
+        private val json = Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+        }
     }
 
     private val appContext = context.applicationContext
@@ -54,6 +68,13 @@ class RssFeedStore(context: Context) {
         val url = if (hasCreds) prefs.getString(KEY_FEED_URL, null) else null
         val lastMs = prefs.getLong(KEY_LAST_FETCHED_MS, 0L).takeIf { it > 0L }
         val itemCount = if (prefs.contains(KEY_ITEM_COUNT)) prefs.getInt(KEY_ITEM_COUNT, 0) else null
+        val flipboard = if (url != null) {
+            prefs.getString(KEY_FLIPBOARD_SUMMARY, null)?.let { raw ->
+                runCatching { json.decodeFromString<FlipboardSummary>(raw) }.getOrNull()
+            }
+        } else {
+            null
+        }
         return RssFeedUiState(
             feedUrl = url,
             status = prefs.getString(KEY_STATUS, "active") ?: "active",
@@ -61,6 +82,7 @@ class RssFeedStore(context: Context) {
             itemCount = itemCount,
             includeReposts = prefs.getBoolean(KEY_INCLUDE_REPOSTS, true),
             includeReplies = prefs.getBoolean(KEY_INCLUDE_REPLIES, true),
+            flipboard = flipboard,
         )
     }
 
@@ -188,7 +210,119 @@ class RssFeedStore(context: Context) {
                 lastFetchedAtMs = resp.lastFetchedAt ?: _state.value.lastFetchedAtMs,
                 itemCount = resp.itemCount ?: _state.value.itemCount,
             )
+            persistFlipboard(resp.flipboard)
         }
+    }
+
+    suspend fun fetchFlipboardMagazines(flipboardCookies: String?): FlipboardMagazinesResponse {
+        val creds = RssCredentialVault.load(appContext)
+            ?: throw IllegalStateException("No active RSS feed found on this device.")
+        return RssFeedService.fetchFlipboardMagazines(creds, flipboardCookies)
+    }
+
+    suspend fun connectFlipboardMagazine(
+        magazineTarget: String,
+        flipboardCookies: String?,
+    ) {
+        val creds = RssCredentialVault.load(appContext)
+            ?: throw IllegalStateException("No active RSS feed found on this device.")
+        _state.value = _state.value.copy(
+            isFlipboardBusy = true,
+            flipboardErrorMessage = null,
+            flipboardSyncNotice = null,
+        )
+        try {
+            val resp = RssFeedService.connectFlipboardMagazine(
+                creds = creds,
+                flipboardCookies = flipboardCookies,
+                magazineTarget = magazineTarget,
+                syncNow = true,
+            )
+            persistFlipboard(resp.flipboard)
+            val count = resp.flippedCount ?: 0
+            val title = resp.flipboard?.magazineTitle ?: "magazine"
+            val notice = if (count > 0) {
+                "Added $count ${if (count == 1) "post" else "posts"} to $title."
+            } else {
+                "Connected to $title. New posts will sync automatically."
+            }
+            _state.value = _state.value.copy(
+                isFlipboardBusy = false,
+                flipboardSyncNotice = notice,
+                flipboardErrorMessage = null,
+            )
+            Analytics.track("rss_flipboard_connected")
+        } catch (e: Exception) {
+            _state.value = _state.value.copy(
+                isFlipboardBusy = false,
+                flipboardErrorMessage = e.message ?: "Failed to connect Flipboard magazine.",
+            )
+            throw e
+        }
+    }
+
+    suspend fun syncFlipboardNow() {
+        if (_state.value.isFlipboardBusy) return
+        val creds = RssCredentialVault.load(appContext) ?: run {
+            _state.value = _state.value.copy(
+                flipboardErrorMessage = "No active RSS feed found on this device.",
+            )
+            return
+        }
+        _state.value = _state.value.copy(
+            isFlipboardBusy = true,
+            flipboardErrorMessage = null,
+            flipboardSyncNotice = null,
+        )
+        try {
+            val resp = RssFeedService.syncFlipboardNow(creds)
+            persistFlipboard(resp.flipboard)
+            val count = resp.flippedCount ?: 0
+            val notice = if (count > 0) {
+                "Added $count new ${if (count == 1) "post" else "posts"}."
+            } else {
+                "Magazine is already up to date."
+            }
+            _state.value = _state.value.copy(
+                isFlipboardBusy = false,
+                flipboardSyncNotice = notice,
+                flipboardErrorMessage = null,
+            )
+            Analytics.track("rss_flipboard_synced")
+        } catch (e: Exception) {
+            _state.value = _state.value.copy(
+                isFlipboardBusy = false,
+                flipboardErrorMessage = e.message ?: "Failed to sync Flipboard magazine.",
+            )
+        }
+    }
+
+    suspend fun disconnectFlipboard() {
+        if (_state.value.isFlipboardBusy) return
+        val creds = RssCredentialVault.load(appContext)
+        _state.value = _state.value.copy(
+            isFlipboardBusy = true,
+            flipboardErrorMessage = null,
+            flipboardSyncNotice = null,
+        )
+        if (creds != null) {
+            try {
+                RssFeedService.disconnectFlipboard(creds)
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(
+                    isFlipboardBusy = false,
+                    flipboardErrorMessage = e.message ?: "Failed to disconnect Flipboard.",
+                )
+                return
+            }
+        }
+        persistFlipboard(null)
+        _state.value = _state.value.copy(
+            isFlipboardBusy = false,
+            flipboardErrorMessage = null,
+            flipboardSyncNotice = null,
+        )
+        Analytics.track("rss_flipboard_disconnected")
     }
 
     fun setIncludeReposts(value: Boolean, filterSettings: FilterSettings) {
@@ -263,6 +397,17 @@ class RssFeedStore(context: Context) {
         )
     }
 
+    private fun persistFlipboard(summary: FlipboardSummary?) {
+        val edit = prefs.edit()
+        if (summary != null) {
+            edit.putString(KEY_FLIPBOARD_SUMMARY, json.encodeToString(summary))
+        } else {
+            edit.remove(KEY_FLIPBOARD_SUMMARY)
+        }
+        edit.apply()
+        _state.value = _state.value.copy(flipboard = summary)
+    }
+
     private fun clearLocalState() {
         RssCredentialVault.clear(appContext)
         prefs.edit()
@@ -270,6 +415,7 @@ class RssFeedStore(context: Context) {
             .remove(KEY_STATUS)
             .remove(KEY_LAST_FETCHED_MS)
             .remove(KEY_ITEM_COUNT)
+            .remove(KEY_FLIPBOARD_SUMMARY)
             .apply()
         _state.value = _state.value.copy(
             feedUrl = null,
@@ -278,6 +424,10 @@ class RssFeedStore(context: Context) {
             itemCount = null,
             isBusy = false,
             errorMessage = null,
+            flipboard = null,
+            isFlipboardBusy = false,
+            flipboardErrorMessage = null,
+            flipboardSyncNotice = null,
         )
     }
 }

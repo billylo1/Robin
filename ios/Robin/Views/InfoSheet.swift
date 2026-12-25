@@ -24,6 +24,8 @@ struct InfoSheet: View {
     @State private var confirmCreateRss = false
     @State private var confirmRotateRss = false
     @State private var confirmDeleteRss = false
+    @State private var showFlipboardConnect = false
+    @State private var confirmDisconnectFlipboard = false
 
     private static let minimalTwitterURL = URL(
         string: "https://github.com/typefully/minimal-twitter"
@@ -371,6 +373,10 @@ struct InfoSheet: View {
                 )
                 .environment(factCheckModel)
             }
+            .sheet(isPresented: $showFlipboardConnect) {
+                FlipboardConnectSheet()
+                    .environment(rssFeed)
+            }
             .task {
                 await rssFeed.syncStatusIfActive()
             }
@@ -406,6 +412,16 @@ struct InfoSheet: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("This permanently deletes your encrypted X session and disables your RSS link.")
+            }
+            .alert("Disconnect Flipboard Magazine?", isPresented: $confirmDisconnectFlipboard) {
+                Button("Disconnect", role: .destructive) {
+                    Task {
+                        await rssFeed.disconnectFlipboard()
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Robin will stop adding posts to your Flipboard magazine and delete your stored Flipboard session. Your RSS link will keep working.")
             }
         }
         .modifier(WindowScaledSheetSizingModifier(
@@ -496,6 +512,8 @@ struct InfoSheet: View {
                     )
                 )
 
+                flipboardRows
+
                 Button {
                     Task {
                         await rssFeed.refreshSession(
@@ -551,6 +569,103 @@ struct InfoSheet: View {
             } else {
                 Text("Generate a private RSS 2.0 link for your reverse-chronological Following feed that works in any RSS reader without opening Robin.")
             }
+        }
+    }
+
+    @ViewBuilder
+    private var flipboardRows: some View {
+        if let fb = rssFeed.flipboard, fb.enabled {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Label("Flipboard Magazine", systemImage: "magazine")
+                        .font(.body)
+                    Spacer()
+                    if fb.status == "expired" {
+                        Label("Reconnect", systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.orange)
+                    } else {
+                        Label("Active", systemImage: "checkmark.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.blue)
+                    }
+                }
+
+                Text(fb.magazineTitle ?? "Connected Magazine")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+
+                if let syncedMs = fb.lastSyncedAt, syncedMs > 0 {
+                    let syncedDate = Date(timeIntervalSince1970: syncedMs / 1000.0)
+                    HStack(spacing: 4) {
+                        Text("Last synced")
+                        Text(syncedDate, style: .relative)
+                        if let total = fb.totalSyncedCount, total > 0 {
+                            Text("• \(total) \(total == 1 ? "post" : "posts")")
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await rssFeed.syncFlipboardNow() }
+                    } label: {
+                        if rssFeed.isFlipboardBusy {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.subheadline)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(rssFeed.isFlipboardBusy || rssFeed.isBusy)
+
+                    Button(fb.status == "expired" ? "Reconnect" : "Change") {
+                        showFlipboardConnect = true
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(rssFeed.isFlipboardBusy || rssFeed.isBusy)
+
+                    Button("Disconnect", role: .destructive) {
+                        confirmDisconnectFlipboard = true
+                    }
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .disabled(rssFeed.isFlipboardBusy || rssFeed.isBusy)
+                }
+                .padding(.top, 2)
+
+                if let notice = rssFeed.flipboardSyncNotice, !notice.isEmpty {
+                    Text(notice)
+                        .font(.caption)
+                        .foregroundStyle(.blue)
+                }
+
+                if let fbError = rssFeed.flipboardErrorMessage, !fbError.isEmpty {
+                    Text(fbError)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+            .padding(.vertical, 4)
+        } else {
+            Button {
+                showFlipboardConnect = true
+            } label: {
+                HStack {
+                    Label("Populate a Flipboard Magazine…", systemImage: "magazine")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(rssFeed.isBusy || rssFeed.isFlipboardBusy)
         }
     }
 
