@@ -1,7 +1,5 @@
 "use strict";
 
-const { buildTweetTitle } = require("./xml");
-
 const FLIPBOARD_ORIGIN = "https://flipboard.com";
 const USER_INFO_URL = `${FLIPBOARD_ORIGIN}/api/flipboard/userInfo?states=user`;
 const TOKEN_URL = `${FLIPBOARD_ORIGIN}/api/token`;
@@ -312,15 +310,94 @@ async function fetchFlipboardCsrfToken({ cookies, fetchImpl = fetch }) {
   };
 }
 
-function buildFlipComment(tweet) {
-  const author = tweet.authorHandle ? `@${tweet.authorHandle}` : tweet.authorName || "X";
-  const prefix =
-    tweet.isRetweet && tweet.repostedByHandle
-      ? `RT @${tweet.repostedByHandle} — ${author}: `
-      : `${author}: `;
-  const body = String(tweet.text || "").replace(/\s+/g, " ").trim();
-  const combined = body ? `${prefix}${body}` : prefix.replace(/:\s*$/, "");
-  return combined.length > 420 ? `${combined.slice(0, 419).trimEnd()}…` : combined;
+function truncateAtWord(text, maxLen) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  const slice = clean.slice(0, maxLen);
+  const lastSpace = slice.lastIndexOf(" ");
+  const cut = lastSpace >= Math.floor(maxLen * 0.55) ? slice.slice(0, lastSpace) : slice;
+  return `${cut.replace(/[\s,;:—–\-([{"'`]+$/, "").trimEnd()}…`;
+}
+
+function cleanTweetTextForFlip(raw) {
+  let text = String(raw || "");
+  // Strip any leading RT prefix or leading reply @mentions
+  text = text.replace(/^\s*RT\s+@[\w_]+:?\s*/i, "");
+  text = text.replace(/^(?:\s*@[\w_]+)+\s+/g, "");
+  // Remove raw URLs so magazine cards read as clean prose
+  text = text.replace(/\bhttps?:\/\/[^\s<>()]+/gi, "");
+  // Clean up dangling colons/pipes/separators left behind before removed URLs
+  text = text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/[ \t]+/g, " ").replace(/[:|—–\-]\s*$/, "").trim())
+    .filter(Boolean)
+    .join("\n");
+  return text.trim();
+}
+
+function buildFlipTitle(tweet) {
+  const cleaned = cleanTweetTextForFlip(tweet && tweet.text);
+  if (cleaned) {
+    const firstLine = cleaned.split("\n")[0].trim();
+    // Prefer a clean first sentence when it fits nicely as a headline
+    const sentenceMatch = /^(.{24,95}?[.!?。！？])(?:\s|$)/.exec(firstLine);
+    if (sentenceMatch && sentenceMatch[1]) {
+      return sentenceMatch[1].trim();
+    }
+    return truncateAtWord(firstLine, 88);
+  }
+
+  const quotedClean = cleanTweetTextForFlip(tweet && tweet.quoted && tweet.quoted.text);
+  if (quotedClean) {
+    return truncateAtWord(quotedClean, 88);
+  }
+
+  const authorName = String((tweet && tweet.authorName) || "").trim();
+  const hasMedia = Array.isArray(tweet && tweet.media) && tweet.media.length > 0;
+  const mediaKind =
+    hasMedia && tweet.media[0].type === "video"
+      ? "video"
+      : hasMedia && tweet.media[0].type === "animated_gif"
+      ? "GIF"
+      : hasMedia
+      ? "photo"
+      : "post";
+  return authorName ? `${authorName} shared a ${mediaKind}` : `Shared a ${mediaKind}`;
+}
+
+function buildFlipComment(tweet, title) {
+  const cleaned = cleanTweetTextForFlip(tweet && tweet.text);
+  let body = cleaned.replace(/\n+/g, " ").replace(/\s+/g, " ").trim();
+
+  // Avoid repeating the headline verbatim at the start of the body when there is more text
+  const cleanTitle = String(title || "").replace(/…$/, "").trim();
+  if (body && cleanTitle && body.startsWith(cleanTitle)) {
+    const remainder = body
+      .slice(cleanTitle.length)
+      .replace(/^[\s:—–\-.,!?]+/, "")
+      .trim();
+    if (remainder.length >= 24) {
+      body = remainder;
+    }
+  }
+
+  const quotedClean = cleanTweetTextForFlip(tweet && tweet.quoted && tweet.quoted.text)
+    .replace(/\n+/g, " ")
+    .trim();
+  if (!body && quotedClean) {
+    body = quotedClean;
+  } else if (body && quotedClean && body.length < 220) {
+    body = `${body} “${truncateAtWord(quotedClean, 140)}”`;
+  }
+
+  const authorName = String((tweet && tweet.authorName) || "").trim();
+  const byline = authorName ? ` — ${authorName}` : "";
+  const maxBodyLen = Math.max(80, 380 - byline.length);
+  const finalBody = body ? truncateAtWord(body, maxBodyLen) : "";
+  if (!finalBody) {
+    return authorName || "";
+  }
+  return `${finalBody}${byline}`;
 }
 
 function extractFirstImageUrl(tweet) {
@@ -378,8 +455,8 @@ async function flipTweetToMagazine({
     throw new FlipboardError("INVALID_ITEM", "Tweet URL is required.");
   }
 
-  const title = buildTweetTitle(tweet);
-  const comment = buildFlipComment(tweet);
+  const title = buildFlipTitle(tweet);
+  const comment = buildFlipComment(tweet, title);
   const image = extractFirstImageUrl(tweet);
   const customizations = { title };
   if (image) {
@@ -548,6 +625,8 @@ module.exports = {
   mergeSetCookies,
   encodeFormBody,
   normalizeMagazine,
+  cleanTweetTextForFlip,
+  buildFlipTitle,
   buildFlipComment,
   fetchFlipboardUserAndMagazines,
   fetchFlipboardCsrfToken,

@@ -889,7 +889,10 @@ async function run() {
         id: "1001",
         url: "https://x.com/alice/status/1001",
         authorHandle: "alice",
-        text: "Shipping Flipboard sync!",
+        authorName: "Alice Dev",
+        isRetweet: true,
+        repostedByHandle: "bob",
+        text: "We are excited to release BrainToken, our multimodal neural tokenizer. One vocabulary for every brain signal: EEG, MEG, fMRI, and more! https://example.com/paper",
         media: [{ type: "photo", url: "https://pbs.twimg.com/media/sample1.jpg" }],
       },
       fetchImpl: fakeFetch,
@@ -900,6 +903,36 @@ async function run() {
     assert.ok(customCall.headers.Cookie.includes("_csrfKey=csrf-cookie-val"));
     assert.ok(customCall.body.includes("_csrf=csrf-token-123"));
     assert.ok(customCall.body.includes("customizations="));
+
+    // Verify clean magazine title & body (no @handle, no RT prefix, no raw URLs, no duplicate lead)
+    const cleanTitle = rssFlipboard.buildFlipTitle({
+      authorHandle: "BAAIBeijing",
+      authorName: "BAAI",
+      isRetweet: true,
+      repostedByHandle: "AdinaYakup",
+      text: "We're excited to release BrainToken, our multimodal neural tokenizer. One vocabulary for every brain signal: EEG, MEG, fMRI. https://huggingface.co/BAAI/BrainToken",
+    });
+    assert.strictEqual(cleanTitle, "We're excited to release BrainToken, our multimodal neural tokenizer.");
+    assert.strictEqual(cleanTitle.includes("@"), false);
+    assert.strictEqual(cleanTitle.includes("RT "), false);
+
+    const cleanBody = rssFlipboard.buildFlipComment(
+      {
+        authorHandle: "BAAIBeijing",
+        authorName: "BAAI",
+        isRetweet: true,
+        repostedByHandle: "AdinaYakup",
+        text: "We're excited to release BrainToken, our multimodal neural tokenizer. One vocabulary for every brain signal: EEG, MEG, fMRI. https://huggingface.co/BAAI/BrainToken",
+      },
+      cleanTitle
+    );
+    assert.strictEqual(
+      cleanBody,
+      "One vocabulary for every brain signal: EEG, MEG, fMRI. — BAAI"
+    );
+    assert.strictEqual(cleanBody.includes("@"), false);
+    assert.strictEqual(cleanBody.includes("RT "), false);
+    assert.strictEqual(cleanBody.includes("https://"), false);
   });
 
   await test("flipboard: syncTweetsToFlipboardMagazine orders oldest-first, deduplicates & handles expiry", async () => {
