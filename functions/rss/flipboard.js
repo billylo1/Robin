@@ -5,6 +5,7 @@ const USER_INFO_URL = `${FLIPBOARD_ORIGIN}/api/flipboard/userInfo?states=user`;
 const TOKEN_URL = `${FLIPBOARD_ORIGIN}/api/token`;
 const SHARE_WITH_CUSTOMIZATION_URL = `${FLIPBOARD_ORIGIN}/api/social/shareWithCustomization`;
 const SHARE_WITH_COMMENT_URL = `${FLIPBOARD_ORIGIN}/api/social/shareWithComment`;
+const CUSTOMIZE_ARTICLE_URL = `${FLIPBOARD_ORIGIN}/api/curator/customizeArticle`;
 
 const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -14,6 +15,7 @@ const MAX_COOKIE_COUNT = 50;
 const MAX_FLIPPED_IDS_STORED = 300;
 const DEFAULT_MAX_PER_SYNC = 15;
 const REQUEST_TIMEOUT_MS = 15000;
+const CUSTOMIZATION_RETRY_BACKOFF_MS = [700, 1600];
 
 class FlipboardError extends Error {
   constructor(code, message, status = 0) {
@@ -400,9 +402,22 @@ function buildFlipComment(tweet, title) {
   const maxBodyLen = Math.max(80, 380 - byline.length);
   const finalBody = body ? truncateAtWord(body, maxBodyLen) : "";
   if (!finalBody) {
-    return authorName || "";
+    return trimmedTitle || authorName || "";
   }
   return `${finalBody}${byline}`;
+}
+
+function isTransientCustomizationError(res) {
+  if (!res) return false;
+  if (res.status >= 500 && res.status <= 504) return true;
+  const msg = String(
+    (res.data && (res.data.errormessage || res.data.error || res.data.message)) || ""
+  ).toLowerCase();
+  return msg.includes("try again later") || msg.includes("temporarily");
+}
+
+function waitBackoff(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function extractFirstImageUrl(tweet) {
@@ -448,6 +463,7 @@ async function flipTweetToMagazine({
   magazineTarget,
   tweet,
   fetchImpl = fetch,
+  backoffFn = waitBackoff,
 }) {
   const clean = sanitizeFlipboardCookies(cookies);
   if (!clean) {
@@ -483,24 +499,30 @@ async function flipTweetToMagazine({
     customParams.image = image;
   }
 
-  const customRes = await postFlipEndpoint({
-    url: SHARE_WITH_CUSTOMIZATION_URL,
-    cookieHeader: clean.cookieHeader,
-    params: customParams,
-    fetchImpl,
-  });
-
-  if (customRes.ok) {
-    return { ok: true, endpoint: "shareWithCustomization" };
+  let customRes = null;
+  for (let attempt = 0; attempt <= CUSTOMIZATION_RETRY_BACKOFF_MS.length; attempt++) {
+    customRes = await postFlipEndpoint({
+      url: SHARE_WITH_CUSTOMIZATION_URL,
+      cookieHeader: clean.cookieHeader,
+      params: customParams,
+      fetchImpl,
+    });
+    if (customRes.ok) {
+      return { ok: true, endpoint: "shareWithCustomization" };
+    }
+    if (!isTransientCustomizationError(customRes) || attempt === CUSTOMIZATION_RETRY_BACKOFF_MS.length) {
+      break;
+    }
+    await backoffFn(CUSTOMIZATION_RETRY_BACKOFF_MS[attempt]);
   }
 
   console.warn(
-    `Flipboard shareWithCustomization failed (HTTP ${customRes.status}, err=${
+    `Flipboard shareWithCustomization failed after retries (HTTP ${customRes.status}, err=${
       (customRes.data && (customRes.data.errormessage || customRes.data.error)) || "unknown"
     }); falling back to shareWithComment`
   );
 
-  // Fallback to standard shareWithComment if customization endpoint rejects payload.
+  // Fallback to standard shareWithComment if customization endpoint still rejects payload.
   const commentParams = {
     target: [magazineTarget],
     url: tweet.url,
@@ -517,6 +539,26 @@ async function flipTweetToMagazine({
   });
 
   if (fallbackRes.ok) {
+    const itemOid =
+      fallbackRes.data &&
+      fallbackRes.data.targetResponses &&
+      fallbackRes.data.targetResponses[magazineTarget] &&
+      fallbackRes.data.targetResponses[magazineTarget].id;
+    if (itemOid) {
+      try {
+        await postFlipEndpoint({
+          url: CUSTOMIZE_ARTICLE_URL,
+          cookieHeader: clean.cookieHeader,
+          params: {
+            target: magazineTarget,
+            oid: itemOid,
+            customizations: JSON.stringify(customizations),
+            _csrf: csrfToken,
+          },
+          fetchImpl,
+        });
+      } catch (_) {}
+    }
     return { ok: true, endpoint: "shareWithComment" };
   }
 

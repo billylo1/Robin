@@ -921,6 +921,52 @@ async function run() {
     );
     assert.ok(fullBody.startsWith("Watching a cheaper model first"));
 
+    // Retry transient HTTP 500 "Try again later" on shareWithCustomization before falling back
+    let retryAttempts = 0;
+    const retryBackoffs = [];
+    const retryRes = await rssFlipboard.flipTweetToMagazine({
+      cookies: tokenRes.cookies,
+      csrfToken: tokenRes.csrfToken,
+      magazineTarget: "flipboard/mag-1",
+      tweet: {
+        id: "1002",
+        url: "https://x.com/dev/status/1002",
+        authorName: "Dev",
+        text: "Retry test post with a clean headline.",
+      },
+      backoffFn: async (ms) => {
+        retryBackoffs.push(ms);
+      },
+      fetchImpl: async (url) => {
+        if (url.includes("shareWithCustomization")) {
+          retryAttempts++;
+          if (retryAttempts === 1) {
+            return {
+              ok: false,
+              status: 500,
+              headers: { getSetCookie: () => [] },
+              async json() {
+                return { success: false, errormessage: "Try again later" };
+              },
+            };
+          }
+          return {
+            ok: true,
+            status: 200,
+            headers: { getSetCookie: () => [] },
+            async json() {
+              return { success: true };
+            },
+          };
+        }
+        throw new Error(`Should not have fallen back to ${url}`);
+      },
+    });
+    assert.strictEqual(retryRes.ok, true);
+    assert.strictEqual(retryRes.endpoint, "shareWithCustomization");
+    assert.strictEqual(retryAttempts, 2);
+    assert.deepStrictEqual(retryBackoffs, [700]);
+
     // Verify clean magazine title & body (no @handle, no RT prefix, no raw URLs, no duplicate lead)
     const cleanTitle = rssFlipboard.buildFlipTitle({
       authorHandle: "BAAIBeijing",
