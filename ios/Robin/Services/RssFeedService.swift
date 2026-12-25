@@ -478,7 +478,7 @@ actor RssFeedService {
                 magazineTarget: magazineTarget,
                 syncNow: syncNow
             ),
-            timeout: 45.0
+            timeout: 60.0
         )
     }
 
@@ -490,7 +490,7 @@ actor RssFeedService {
         }
         return try await post(
             Body(feedToken: creds.feedToken, manageSecret: creds.manageSecret),
-            timeout: 45.0
+            timeout: 60.0
         )
     }
 

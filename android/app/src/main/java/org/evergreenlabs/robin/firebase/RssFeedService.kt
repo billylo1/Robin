@@ -302,7 +302,7 @@ object RssCredentialVault {
 
 object RssFeedService {
     private const val REQUEST_TIMEOUT_MS = 20_000
-    private const val SYNC_TIMEOUT_MS = 45_000
+    private const val SYNC_TIMEOUT_MS = 60_000
 
     private val json = Json {
         ignoreUnknownKeys = true

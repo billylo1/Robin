@@ -807,7 +807,7 @@ const manageRssFeed = onRequest(
   {
     region: "us-central1",
     memory: "256MiB",
-    timeoutSeconds: 20,
+    timeoutSeconds: 60,
     maxInstances: 30,
     secrets: [rssEncryptionKey],
   },
