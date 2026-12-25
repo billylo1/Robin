@@ -1,1 +1,1 @@
-Added a Following (popular) home feed option alongside Following (by time) and For You, an optional private Following RSS Feed in Settings, and faster app launch.
+Enhanced the Following RSS Feed in Settings so you can sign in to Flipboard, pick a magazine you own, and automatically populate it with up to 30 posts from your X Following feed every 30 minutes (or sync on demand).
