@@ -369,12 +369,17 @@ function buildFlipComment(tweet, title) {
   const cleaned = cleanTweetTextForFlip(tweet && tweet.text);
   let body = cleaned.replace(/\n+/g, " ").replace(/\s+/g, " ").trim();
 
-  // Avoid repeating the headline verbatim at the start of the body when there is more text
-  const cleanTitle = String(title || "").replace(/…$/, "").trim();
-  if (body && cleanTitle && body.startsWith(cleanTitle)) {
+  // Only strip the headline from the body when the headline is a complete sentence
+  // (never when truncated with "…"), so the body never starts mid-sentence.
+  const trimmedTitle = String(title || "").trim();
+  const isCompleteSentenceTitle =
+    trimmedTitle.length > 0 &&
+    !trimmedTitle.endsWith("…") &&
+    /[.!?。！？]$/.test(trimmedTitle);
+  if (body && isCompleteSentenceTitle && body.startsWith(trimmedTitle)) {
     const remainder = body
-      .slice(cleanTitle.length)
-      .replace(/^[\s:—–\-.,!?]+/, "")
+      .slice(trimmedTitle.length)
+      .replace(/^[\s:—–\-]+/, "")
       .trim();
     if (remainder.length >= 24) {
       body = remainder;
@@ -467,9 +472,16 @@ async function flipTweetToMagazine({
     target: [magazineTarget],
     url: tweet.url,
     text: comment,
+    title,
+    hasCustomTitle: true,
+    hasCustomImage: Boolean(image),
+    isFlipExtension: true,
     customizations: JSON.stringify(customizations),
     _csrf: csrfToken,
   };
+  if (image) {
+    customParams.image = image;
+  }
 
   const customRes = await postFlipEndpoint({
     url: SHARE_WITH_CUSTOMIZATION_URL,
@@ -482,11 +494,19 @@ async function flipTweetToMagazine({
     return { ok: true, endpoint: "shareWithCustomization" };
   }
 
+  console.warn(
+    `Flipboard shareWithCustomization failed (HTTP ${customRes.status}, err=${
+      (customRes.data && (customRes.data.errormessage || customRes.data.error)) || "unknown"
+    }); falling back to shareWithComment`
+  );
+
   // Fallback to standard shareWithComment if customization endpoint rejects payload.
   const commentParams = {
     target: [magazineTarget],
     url: tweet.url,
     text: comment,
+    title,
+    isFlipExtension: true,
     _csrf: csrfToken,
   };
   const fallbackRes = await postFlipEndpoint({

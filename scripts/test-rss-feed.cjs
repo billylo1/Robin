@@ -903,6 +903,23 @@ async function run() {
     assert.ok(customCall.headers.Cookie.includes("_csrfKey=csrf-cookie-val"));
     assert.ok(customCall.body.includes("_csrf=csrf-token-123"));
     assert.ok(customCall.body.includes("customizations="));
+    assert.ok(customCall.body.includes("hasCustomTitle=true"));
+    assert.ok(customCall.body.includes("isFlipExtension=true"));
+    assert.ok(customCall.body.includes("title="));
+
+    // Truncated mid-sentence title must NOT strip the start of the body
+    const longSentence =
+      "Watching a cheaper model first before routing to a frontier model ends up gaining 15.3 Route-AUC points over a router without the trajectory. Track cost per resolved issue.";
+    const truncTitle = rssFlipboard.buildFlipTitle({
+      authorName: "Kourosh",
+      text: longSentence,
+    });
+    assert.ok(truncTitle.endsWith("…"));
+    const fullBody = rssFlipboard.buildFlipComment(
+      { authorName: "Kourosh", text: longSentence },
+      truncTitle
+    );
+    assert.ok(fullBody.startsWith("Watching a cheaper model first"));
 
     // Verify clean magazine title & body (no @handle, no RT prefix, no raw URLs, no duplicate lead)
     const cleanTitle = rssFlipboard.buildFlipTitle({
