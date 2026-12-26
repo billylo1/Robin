@@ -1,1 +1,1 @@
-Enhanced the Following RSS Feed in Settings so you can sign in to Flipboard, pick a magazine you own, and automatically populate it with up to 30 posts from your X Following feed every 30 minutes (or sync on demand).
+Disabled the experimental Flipboard magazine integration in Following RSS Feed settings while keeping the private Following RSS Feed active.
