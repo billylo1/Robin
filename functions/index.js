@@ -430,19 +430,8 @@ function parseDecisionVerdicts(
         ? profile.categoryKeepThresholds[effectiveChoice]
         : profile.defaultThreshold;
     const oneWord = isOneWordName(p.name);
-    const aggProb =
-      typeof probs.non_human_aggregator === "number" ? probs.non_human_aggregator : 0;
     const acctProb = acct && typeof acct.noul === "number" ? acct.noul : 0;
-    const oneWordHide = Boolean(
-      oneWord &&
-        resolvedStrictness !== "relaxed" &&
-        ((resolvedStrictness === "strict" &&
-          (keepProb < 0.80 || aggProb >= 0.20 || acctProb >= 0.50)) ||
-          (resolvedStrictness === "balanced" &&
-            ((choice === "non_human_aggregator" && keepProb < 0.65) ||
-              (aggProb >= 0.28 && keepProb < 0.65) ||
-              acctProb >= 0.65)))
-    );
+    const oneWordHide = Boolean(oneWord && resolvedStrictness !== "relaxed");
     const slopHide = Boolean(
       (cls && effectiveChoice && effectiveChoice !== "keep" && keepProb < threshold) ||
         oneWordHide
@@ -543,9 +532,29 @@ exports.classifyForYouFeed = onRequest(
     }
 
     const strictness = normalizeStrictness(req.body && req.body.strictness);
+    const oneWordHidden = [];
+    const postsToClassify = [];
+    for (const p of posts) {
+      if (strictness !== "relaxed" && isOneWordName(p.name)) {
+        oneWordHidden.push({
+          id: p.id,
+          handle: p.handle,
+          reason: "non_human_aggregator",
+          accountWide: false,
+        });
+      } else {
+        postsToClassify.push(p);
+      }
+    }
+
+    if (postsToClassify.length === 0) {
+      res.status(200).json({ hidden: oneWordHidden });
+      return;
+    }
+
     try {
       const decisionModel = await resolveDecisionModel();
-      const payload = buildDecisionRequest(posts, decisionModel, strictness);
+      const payload = buildDecisionRequest(postsToClassify, decisionModel, strictness);
       const upstream = await fetch(DECISIONS_ENDPOINT, {
         method: "POST",
         headers: {
@@ -560,16 +569,16 @@ exports.classifyForYouFeed = onRequest(
         console.error(
           `Decisions API (${decisionModel}) error ${upstream.status}: ${errText.slice(0, 300)}`
         );
-        res.status(502).json({ error: "Upstream decision service error", hidden: [] });
+        res.status(502).json({ error: "Upstream decision service error", hidden: oneWordHidden });
         return;
       }
 
       const data = await upstream.json();
-      const hidden = parseDecisionVerdicts(posts, data, strictness);
-      res.status(200).json({ hidden });
+      const aiHidden = parseDecisionVerdicts(postsToClassify, data, strictness);
+      res.status(200).json({ hidden: oneWordHidden.concat(aiHidden) });
     } catch (err) {
       console.error("classifyForYouFeed failed:", err && err.message ? err.message : err);
-      res.status(500).json({ error: "Classification failed", hidden: [] });
+      res.status(500).json({ error: "Classification failed", hidden: oneWordHidden });
     }
   }
 );
