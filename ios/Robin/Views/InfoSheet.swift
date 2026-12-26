@@ -27,6 +27,7 @@ struct InfoSheet: View {
     @State private var showFlipboardConnect = false
     @State private var confirmDisconnectFlipboard = false
 
+    private static let flipboardFeatureEnabled = false
     private static let minimalTwitterURL = URL(
         string: "https://github.com/typefully/minimal-twitter"
     )!
@@ -512,7 +513,9 @@ struct InfoSheet: View {
                     )
                 )
 
-                flipboardRows
+                if Self.flipboardFeatureEnabled {
+                    flipboardRows
+                }
 
                 Button {
                     Task {

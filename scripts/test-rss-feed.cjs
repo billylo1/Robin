@@ -1105,6 +1105,16 @@ async function run() {
       fetchTimeline: fakeFetchTimeline,
       fetchFlipboardMagazines: fakeFetchFlipboardMagazines,
       syncFlipboard: fakeSyncFlipboard,
+      flipboardEnabled: true,
+      now: () => nowMs,
+    });
+    const disabledManageHandler = rssHandlers.createManageRssFeedHandler({
+      getDb: () => db,
+      verifyAppCheck: async () => ({ appId: "test-app" }),
+      getEncryptionKey: () => encKey,
+      fetchTimeline: fakeFetchTimeline,
+      fetchFlipboardMagazines: fakeFetchFlipboardMagazines,
+      syncFlipboard: fakeSyncFlipboard,
       now: () => nowMs,
     });
     const scheduleHandler = rssHandlers.createSyncFlipboardMagazinesHandler({
@@ -1131,7 +1141,23 @@ async function run() {
     assert.strictEqual(createRes.statusCode, 200);
     let { feedToken, manageSecret } = createRes.body;
 
-    // 2. List owned Flipboard magazines
+    // 2. Default handler has Flipboard disabled (returns 410)
+    const disabledRes = makeMockRes();
+    await disabledManageHandler(
+      makeMockReq({
+        headers: { "X-Firebase-AppCheck": "valid-appcheck" },
+        body: {
+          action: "flipboardMagazines",
+          feedToken,
+          manageSecret,
+          flipboardCookies: "userid=42; webu_session=abc",
+        },
+      }),
+      disabledRes
+    );
+    assert.strictEqual(disabledRes.statusCode, 410);
+
+    // 2b. List owned Flipboard magazines (when enabled)
     const magsRes = makeMockRes();
     await manageHandler(
       makeMockReq({

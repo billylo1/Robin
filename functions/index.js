@@ -91,7 +91,7 @@ const CATEGORY_CRITERIA = {
   keep:
     "Original human author sharing firsthand thoughts, work, engineering demos, research, paper/news analysis with real substance or sources, personal stories, or grounded commentary (including enthusiastic praise or questions when accompanied by real technical or domain substance).",
   non_human_aggregator:
-    "Content mill, automated news/clip repost farm, scraper ('by @...', 'via @...'), high-volume repost/curated-clip account, bot/spam account (e.g., auto-generated numeric handles, missing/nonsensical display names, default avatars, or automated posting velocity), or parody account primarily repackaging noise without original human analysis.",
+    "Content mill, automated news/clip repost farm, scraper ('by @...', 'via @...'), high-volume repost/curated-clip account, bot/spam account (e.g., auto-generated numeric handles, missing/nonsensical or one-word non-person display names, default avatars, or automated posting velocity), or parody account primarily repackaging noise without original human analysis.",
   engagement_bait:
     "Clickbait or rage-bait hook, DM/comment/bookmark/follow farming ('Comment X and I'll DM', 'Wrong answers only', sensationalist viral hooks designed solely to farm clicks or outrage).",
   useless_comment:
@@ -124,6 +124,24 @@ function sanitizeDomains(raw) {
     out.push(d);
   }
   return out;
+}
+
+const RE_HAS_LETTER = (() => {
+  try {
+    return new RegExp("\\p{L}", "u");
+  } catch (e) {
+    return /[A-Za-z]/;
+  }
+})();
+const RE_UNSPACED_SCRIPT =
+  /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\u0e00-\u0e7f]/;
+
+function isOneWordName(name) {
+  const trimmed = String(name || "").replace(/\s+/g, " ").trim();
+  if (!trimmed) return false;
+  if (!RE_HAS_LETTER.test(trimmed)) return false;
+  if (RE_UNSPACED_SCRIPT.test(trimmed)) return false;
+  return trimmed.indexOf(" ") === -1;
 }
 
 function sanitizePost(raw) {
@@ -281,8 +299,9 @@ function buildDecisionRequest(
   const resolvedStrictness = normalizeStrictness(strictness);
   const lines = [
     "You are evaluating X (Twitter) posts from an algorithmic 'For You' feed for author quality, factual credibility, and argument validity.",
-    "Preserve original human authors sharing real work, ideas, demos, legitimate opinions, skeptical questions, or humor/satire.",
+    "Prioritize real human posts from individual authors sharing original thoughts, work, ideas, demos, legitimate opinions, skeptical questions, or humor/satire.",
     "Flag non-human aggregators/repost farms, engagement bait, useless zero-substance comments, AI slop, demonstrably unfactual/misleading claims, and clearly fallacious or bad-faith arguments.",
+    "Treat a one-word display name (flagged one_word_name, without a full first and last name) as a signal that the account is less likely to be an individual human—especially when combined with other cues like no bio, default avatar, high posting velocity, or curated/reposted content—while keeping clearly real individuals sharing genuine firsthand posts.",
     "Do NOT penalize unfamiliar recent news, new tech/paper releases, personal anecdotes, or reasonable debates as unfactual or invalid.",
   ];
   if (resolvedStrictness === "strict") {
@@ -325,6 +344,7 @@ function buildDecisionRequest(
       flags.push("numeric_handle");
     }
     if (p.defaultProfileImage) flags.push("default_avatar");
+    if (isOneWordName(p.name)) flags.push("one_word_name");
     if (!p.bio) flags.push("no_bio");
     if (Array.isArray(p.urlDomains) && p.urlDomains.length > 0) {
       flags.push(`links=${p.urlDomains.join(",")}`);
@@ -343,7 +363,7 @@ function buildDecisionRequest(
     };
     questions[`p${i}_account_wide`] = {
       type: "noul",
-      instructions: `Is the author of post [${tag}] (@${p.handle || "unknown"}) clearly a non-human account, automated bot (e.g., auto-generated numeric handle, missing/nonsensical display name, default avatar, or automated posting rate), viral clip/news aggregator, or repost content-mill (NOT an individual human author sharing real firsthand thoughts/work) whose future posts should always be hidden?`,
+      instructions: `Is the author of post [${tag}] (@${p.handle || "unknown"}) clearly a non-human account, automated bot (e.g., auto-generated numeric handle, missing/nonsensical or one-word non-person display name, default avatar, or automated posting rate), viral clip/news aggregator, or repost content-mill (NOT an individual human author sharing real firsthand thoughts/work) whose future posts should always be hidden?`,
     };
     questions[`p${i}_unfactual`] = {
       type: "noul",
@@ -696,11 +716,10 @@ exports.factCheckTweet = onRequest(
   }
 );
 
-const { manageRssFeed, getRssFeed, syncFlipboardMagazines } = require("./rss/handlers");
+const { manageRssFeed, getRssFeed } = require("./rss/handlers");
 
 exports.manageRssFeed = manageRssFeed;
 exports.getRssFeed = getRssFeed;
-exports.syncFlipboardMagazines = syncFlipboardMagazines;
 
 exports._internal = {
   DEFAULT_DECISION_MODEL,

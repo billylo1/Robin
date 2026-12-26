@@ -1110,6 +1110,7 @@ private fun FollowingRssFeedSection(webView: WebView?) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val flipboardFeatureEnabled = false
 
     var copied by remember { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -1251,121 +1252,123 @@ private fun FollowingRssFeedSection(webView: WebView?) {
                     )
                 }
 
-                HorizontalDivider()
-                Spacer(modifier = Modifier.height(10.dp))
+                if (flipboardFeatureEnabled) {
+                    HorizontalDivider()
+                    Spacer(modifier = Modifier.height(10.dp))
 
-                val fb = rssState.flipboard
-                if (fb != null && fb.enabled) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    val fb = rssState.flipboard
+                    if (fb != null && fb.enabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.flipboard_section_label),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            val fbExpired = fb.status == "expired"
+                            Text(
+                                text = stringResource(
+                                    if (fbExpired) R.string.flipboard_status_reconnect else R.string.rss_feed_status_active,
+                                ),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (fbExpired) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = stringResource(R.string.flipboard_section_label),
+                            text = fb.magazineTitle ?: stringResource(R.string.flipboard_connected_magazine),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        val fbExpired = fb.status == "expired"
-                        Text(
-                            text = stringResource(
-                                if (fbExpired) R.string.flipboard_status_reconnect else R.string.rss_feed_status_active,
-                            ),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (fbExpired) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = fb.magazineTitle ?: stringResource(R.string.flipboard_connected_magazine),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    if ((fb.totalSyncedCount ?: 0) > 0) {
-                        val total = fb.totalSyncedCount ?: 0
-                        Text(
-                            text = stringResource(
-                                R.string.flipboard_synced_count,
-                                total,
-                                if (total == 1) "post" else "posts",
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = { scope.launch { rssStore.syncFlipboardNow() } },
-                            enabled = !rssState.isFlipboardBusy && !rssState.isBusy,
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        ) {
-                            if (rssState.isFlipboardBusy) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier
-                                        .width(14.dp)
-                                        .height(14.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                            }
-                            Text(stringResource(R.string.flipboard_sync_now))
-                        }
-                        OutlinedButton(
-                            onClick = { showFlipboardDialog = true },
-                            enabled = !rssState.isFlipboardBusy && !rssState.isBusy,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        ) {
+                        if ((fb.totalSyncedCount ?: 0) > 0) {
+                            val total = fb.totalSyncedCount ?: 0
                             Text(
-                                stringResource(
-                                    if (fb.status == "expired") R.string.flipboard_reconnect else R.string.flipboard_change,
+                                text = stringResource(
+                                    R.string.flipboard_synced_count,
+                                    total,
+                                    if (total == 1) "post" else "posts",
                                 ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { scope.launch { rssStore.syncFlipboardNow() } },
+                                enabled = !rssState.isFlipboardBusy && !rssState.isBusy,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                if (rssState.isFlipboardBusy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier
+                                            .width(14.dp)
+                                            .height(14.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                }
+                                Text(stringResource(R.string.flipboard_sync_now))
+                            }
+                            OutlinedButton(
+                                onClick = { showFlipboardDialog = true },
+                                enabled = !rssState.isFlipboardBusy && !rssState.isBusy,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (fb.status == "expired") R.string.flipboard_reconnect else R.string.flipboard_change,
+                                    ),
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = { showDisconnectFlipboardDialog = true },
+                            enabled = !rssState.isFlipboardBusy && !rssState.isBusy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.flipboard_disconnect),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { showFlipboardDialog = true },
+                            enabled = !rssState.isBusy && !rssState.isFlipboardBusy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.flipboard_connect_button))
+                        }
                     }
-                    TextButton(
-                        onClick = { showDisconnectFlipboardDialog = true },
-                        enabled = !rssState.isFlipboardBusy && !rssState.isBusy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
+
+                    rssState.flipboardSyncNotice?.takeIf { it.isNotBlank() }?.let { notice ->
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = stringResource(R.string.flipboard_disconnect),
+                            text = notice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+
+                    rssState.flipboardErrorMessage?.takeIf { it.isNotBlank() }?.let { fbErr ->
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = fbErr,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
-                } else {
-                    OutlinedButton(
-                        onClick = { showFlipboardDialog = true },
-                        enabled = !rssState.isBusy && !rssState.isFlipboardBusy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(stringResource(R.string.flipboard_connect_button))
-                    }
-                }
 
-                rssState.flipboardSyncNotice?.takeIf { it.isNotBlank() }?.let { notice ->
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = notice,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
-
-                rssState.flipboardErrorMessage?.takeIf { it.isNotBlank() }?.let { fbErr ->
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = fbErr,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
                 HorizontalDivider()
                 Spacer(modifier = Modifier.height(10.dp))
 

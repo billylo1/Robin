@@ -38,6 +38,8 @@ const ERROR_BACKOFF_MS = 2 * 60 * 1000;
 const FLIPBOARD_MANUAL_REFRESH_MIN_AGE_MS = 2 * 60 * 1000;
 const TOKEN_RE = /^[A-Za-z0-9_-]{32,128}$/;
 
+const FLIPBOARD_ENABLED_DEFAULT = false;
+
 function flipboardAad(tokenHash) {
   return `${tokenHash}:flipboard`;
 }
@@ -163,6 +165,10 @@ function createManageRssFeedHandler(deps = {}) {
   const fetchFlipboardMagazines =
     deps.fetchFlipboardMagazines || fetchFlipboardUserAndMagazines;
   const syncFlipboard = deps.syncFlipboard || syncTweetsToFlipboardMagazine;
+  const flipboardEnabled =
+    typeof deps.flipboardEnabled === "boolean"
+      ? deps.flipboardEnabled
+      : FLIPBOARD_ENABLED_DEFAULT;
   const now = deps.now || (() => Date.now());
 
   return async function handleManageRssFeed(req, res) {
@@ -290,7 +296,7 @@ function createManageRssFeedHandler(deps = {}) {
           lastFetchedAt: data.lastFetchedAt || null,
           itemCount: filteredCount,
           filters,
-          flipboard: formatFlipboardSummary(data.flipboard),
+          flipboard: flipboardEnabled ? formatFlipboardSummary(data.flipboard) : null,
         });
         return;
       }
@@ -412,6 +418,10 @@ function createManageRssFeedHandler(deps = {}) {
       }
 
       if (action === "flipboardMagazines") {
+        if (!flipboardEnabled) {
+          res.status(410).json({ error: "Flipboard integration is currently disabled." });
+          return;
+        }
         let fbCookies = sanitizeFlipboardCookies(body.flipboardCookies);
         if (!fbCookies && data.flipboard && data.flipboard.encryptedCookies) {
           try {
@@ -443,6 +453,10 @@ function createManageRssFeedHandler(deps = {}) {
       }
 
       if (action === "flipboardConnect") {
+        if (!flipboardEnabled) {
+          res.status(410).json({ error: "Flipboard integration is currently disabled." });
+          return;
+        }
         let fbCookies = sanitizeFlipboardCookies(body.flipboardCookies);
         if (!fbCookies && data.flipboard && data.flipboard.encryptedCookies) {
           try {
@@ -547,6 +561,10 @@ function createManageRssFeedHandler(deps = {}) {
       }
 
       if (action === "flipboardSync") {
+        if (!flipboardEnabled) {
+          res.status(410).json({ error: "Flipboard integration is currently disabled." });
+          return;
+        }
         const fb = data.flipboard;
         if (!fb || !fb.enabled || !fb.magazineTarget || !fb.encryptedCookies) {
           res.status(400).json({ error: "No Flipboard magazine is connected." });
@@ -830,6 +848,10 @@ function createSyncFlipboardMagazinesHandler(deps = {}) {
   const getEncryptionKey = deps.getEncryptionKey || (() => rssEncryptionKey.value());
   const fetchTimeline = deps.fetchTimeline || fetchHomeLatestTimeline;
   const syncFlipboard = deps.syncFlipboard || syncTweetsToFlipboardMagazine;
+  const flipboardEnabled =
+    typeof deps.flipboardEnabled === "boolean"
+      ? deps.flipboardEnabled
+      : FLIPBOARD_ENABLED_DEFAULT;
   const now = deps.now || (() => Date.now());
   const cacheTtlMs = deps.cacheTtlMs || CACHE_TTL_MS;
 
