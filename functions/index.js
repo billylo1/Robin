@@ -141,7 +141,10 @@ function isOneWordName(name) {
   if (!trimmed) return false;
   if (!RE_HAS_LETTER.test(trimmed)) return false;
   if (RE_UNSPACED_SCRIPT.test(trimmed)) return false;
-  return trimmed.indexOf(" ") === -1;
+  const letterWords = trimmed
+    .split(" ")
+    .filter((token) => RE_HAS_LETTER.test(token));
+  return letterWords.length === 1;
 }
 
 function sanitizePost(raw) {
@@ -301,7 +304,7 @@ function buildDecisionRequest(
     "You are evaluating X (Twitter) posts from an algorithmic 'For You' feed for author quality, factual credibility, and argument validity.",
     "Prioritize real human posts from individual authors sharing original thoughts, work, ideas, demos, legitimate opinions, skeptical questions, or humor/satire.",
     "Flag non-human aggregators/repost farms, engagement bait, useless zero-substance comments, AI slop, demonstrably unfactual/misleading claims, and clearly fallacious or bad-faith arguments.",
-    "Treat a one-word display name (flagged one_word_name, without a full first and last name) as a signal that the account is less likely to be an individual human—especially when combined with other cues like no bio, default avatar, high posting velocity, or curated/reposted content—while keeping clearly real individuals sharing genuine firsthand posts.",
+    "Treat a one-word display name (flagged one_word_name, without a full human first and last name) as a strong indicator of a non-individual account—such as a brand, faceless tech/AI/news page, aggregator, or pseudonymous hype account. Default to flagging one_word_name accounts as 'non_human_aggregator' unless the post is unmistakably a firsthand personal update or original engineering demo from a real identifiable individual.",
     "Do NOT penalize unfamiliar recent news, new tech/paper releases, personal anecdotes, or reasonable debates as unfactual or invalid.",
   ];
   if (resolvedStrictness === "strict") {
@@ -344,7 +347,8 @@ function buildDecisionRequest(
       flags.push("numeric_handle");
     }
     if (p.defaultProfileImage) flags.push("default_avatar");
-    if (isOneWordName(p.name)) flags.push("one_word_name");
+    const oneWord = isOneWordName(p.name);
+    if (oneWord) flags.push("one_word_name");
     if (!p.bio) flags.push("no_bio");
     if (Array.isArray(p.urlDomains) && p.urlDomains.length > 0) {
       flags.push(`links=${p.urlDomains.join(",")}`);
@@ -358,7 +362,9 @@ function buildDecisionRequest(
 
     questions[`p${i}_class`] = {
       type: "choice",
-      instructions: `Classify post [${tag}] by @${p.handle || "unknown"}. Choose 'keep' unless it is clearly low-quality noise.`,
+      instructions: oneWord
+        ? `Classify post [${tag}] by @${p.handle || "unknown"} (one-word display name; no full human first and last name). Choose 'non_human_aggregator' unless it is unmistakably a genuine firsthand post by an individual human rather than a brand, tech/news page, aggregator, or pseudonymous account.`
+        : `Classify post [${tag}] by @${p.handle || "unknown"}. Choose 'keep' unless it is clearly low-quality noise.`,
       criteria: CATEGORY_CRITERIA,
     };
     questions[`p${i}_account_wide`] = {
@@ -423,23 +429,45 @@ function parseDecisionVerdicts(
       )
         ? profile.categoryKeepThresholds[effectiveChoice]
         : profile.defaultThreshold;
-    const slopHide = Boolean(
-      cls && effectiveChoice && effectiveChoice !== "keep" && keepProb < threshold
+    const oneWord = isOneWordName(p.name);
+    const aggProb =
+      typeof probs.non_human_aggregator === "number" ? probs.non_human_aggregator : 0;
+    const acctProb = acct && typeof acct.noul === "number" ? acct.noul : 0;
+    const oneWordHide = Boolean(
+      oneWord &&
+        resolvedStrictness !== "relaxed" &&
+        ((resolvedStrictness === "strict" &&
+          (keepProb < 0.80 || aggProb >= 0.20 || acctProb >= 0.50)) ||
+          (resolvedStrictness === "balanced" &&
+            ((choice === "non_human_aggregator" && keepProb < 0.65) ||
+              (aggProb >= 0.28 && keepProb < 0.65) ||
+              acctProb >= 0.65)))
     );
+    const slopHide = Boolean(
+      (cls && effectiveChoice && effectiveChoice !== "keep" && keepProb < threshold) ||
+        oneWordHide
+    );
+    const hideReason =
+      effectiveChoice && effectiveChoice !== "keep"
+        ? effectiveChoice
+        : "non_human_aggregator";
     const unfactualProb = unfactual && typeof unfactual.noul === "number" ? unfactual.noul : 0;
     const badArgProb = badArg && typeof badArg.noul === "number" ? badArg.noul : 0;
 
     if (slopHide) {
+      const acctThreshold = oneWord
+        ? resolvedStrictness === "strict"
+          ? 0.55
+          : 0.70
+        : profile.accountWideThreshold;
       const accountWide = Boolean(
         choice === "non_human_aggregator" &&
-          acct &&
-          typeof acct.noul === "number" &&
-          acct.noul >= profile.accountWideThreshold
+          acctProb >= acctThreshold
       );
       hidden.push({
         id: p.id,
         handle: p.handle,
-        reason: effectiveChoice,
+        reason: hideReason,
         accountWide,
       });
     } else if (unfactualProb >= profile.unfactualHideThreshold) {

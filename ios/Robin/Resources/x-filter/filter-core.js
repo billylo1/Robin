@@ -932,7 +932,15 @@
     if (!trimmed) return false;
     if (!RE_HAS_LETTER.test(trimmed)) return false;
     if (RE_UNSPACED_SCRIPT.test(trimmed)) return false;
-    return trimmed.indexOf(" ") === -1;
+    var parts = trimmed.split(" ");
+    var letterWords = 0;
+    for (var i = 0; i < parts.length; i++) {
+      if (RE_HAS_LETTER.test(parts[i])) {
+        letterWords++;
+        if (letterWords > 1) return false;
+      }
+    }
+    return letterWords === 1;
   }
 
   function isGenericDefaultHandle(handle) {

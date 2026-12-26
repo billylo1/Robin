@@ -2027,6 +2027,33 @@ async function runTests() {
     assert(p0Header.includes("default_avatar") && p0Header.includes("no_bio") && p0Header.includes("numeric_handle") && p0Header.includes("one_word_name"));
     assert(!p1Header.includes("default_avatar") && !p1Header.includes("no_bio") && !p1Header.includes("numeric_handle") && !p1Header.includes("one_word_name"));
     assert(!p2Header.includes("one_word_name"), "CJK unspaced names must not be flagged as one_word_name");
+
+    // One-word name with trailing emoji ("TechDaily 🚀") must also be flagged and hidden in balanced mode on moderate aggregator signal
+    const emojiOneWordPost = fnInternal.sanitizePost({
+      id: "13004",
+      handle: "techdaily_ai",
+      name: "TechDaily 🚀",
+      bio: "Daily AI & tech news",
+      text: "Big new benchmark drop today.",
+    });
+    const emojiReq = fnInternal.buildDecisionRequest([emojiOneWordPost]);
+    assert(emojiReq.input.includes("one_word_name"), "One-word name with emoji must be flagged as one_word_name");
+    const oneWordVerdicts = fnInternal.parseDecisionVerdicts(
+      [emojiOneWordPost],
+      {
+        answers: {
+          p0_class: {
+            choice: "keep",
+            probabilities: { keep: 0.58, non_human_aggregator: 0.34 },
+          },
+          p0_account_wide: { noul: 0.72 },
+        },
+      },
+      "balanced"
+    );
+    assert.strictEqual(oneWordVerdicts.length, 1, "One-word account with moderate aggregator prob must be hidden in balanced mode");
+    assert.strictEqual(oneWordVerdicts[0].reason, "non_human_aggregator");
+    assert.strictEqual(oneWordVerdicts[0].accountWide, false, "Promoted keep choice must not trigger accountWide ban");
   }
 
   // 12. offsetTimelineBelowTabs must not accumulate padding on hidden/zero-rect top posts or scrolled feeds
