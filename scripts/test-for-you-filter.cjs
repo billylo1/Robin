@@ -1912,6 +1912,7 @@ async function runTests() {
       { id: "12007", handle: "followback_x", name: "Mike", friends: 1200, followers: 18, bio: "", userCreatedAt: daysAgoDate(15), expectedReason: "bot_account" },
       { id: "12008", handle: "spammer99", name: "Crypto Signals", statusesCount: 1500, userCreatedAt: daysAgoDate(10), bio: "", followers: 5, expectedReason: "bot_account" },
       { id: "12009", handle: "myz1627404", name: "Charles_My", bio: "Tech & AI", followers: 12000, defaultProfileImage: false, expectedReason: "bot_handle" },
+      { id: "12010", handle: "techpulse_daily", name: "TechPulse", defaultProfileImage: true, bio: "", followers: 50, expectedReason: "bot_account" },
     ];
 
     const humanEntries = [
@@ -1922,6 +1923,7 @@ async function runTests() {
       { id: "12105", handle: "bigaccount99", name: "Big Account", bio: "", followers: 6000 },
       { id: "12106", handle: "corp_84729103", name: "", bio: "", followers: 200, verifiedType: "Business" },
       { id: "12107", handle: "JohnSmith84729103", name: "JohnSmith84729103", bio: "", followers: 12, following: true },
+      { id: "12108", handle: "alexdev", name: "Alex", bio: "Building iOS apps", defaultProfileImage: false, followers: 120, userCreatedAt: daysAgoDate(400) },
     ];
 
     const botCells = new Map();
@@ -1967,7 +1969,7 @@ async function runTests() {
     const aiIds = Array.from(botEnv.aiBatches[0].posts, (p) => p.id);
     assert.deepStrictEqual(
       aiIds,
-      ["12101", "12102", "12103", "12104", "12105", "12106"],
+      ["12101", "12102", "12103", "12104", "12105", "12106", "12108"],
       "Only unfollowed human-looking accounts (not Tier 1 bots or followed accounts) should reach Tier 2"
     );
     for (const h of humanEntries) {
@@ -2000,20 +2002,31 @@ async function runTests() {
       fnInternal.sanitizePost({
         id: "13002",
         handle: "complete_profile",
-        name: "Complete",
+        name: "Complete Person",
         bio: "Real engineer",
         defaultProfileImage: false,
         text: "Some other claim to evaluate.",
+      }),
+      fnInternal.sanitizePost({
+        id: "13003",
+        handle: "tanaka_dev",
+        name: "田中太郎",
+        bio: "Developer in Tokyo",
+        defaultProfileImage: false,
+        text: "Weekend coding notes.",
       }),
     ]);
     assert(reqWithFlags.input.includes("default_avatar"), "default_avatar flag must appear for default avatar posts");
     assert(reqWithFlags.input.includes("no_bio"), "no_bio flag must appear when bio is empty");
     assert(reqWithFlags.input.includes("numeric_handle"), "numeric_handle flag must appear for 5+ trailing digit handles");
+    assert(reqWithFlags.input.includes("one_word_name"), "one_word_name flag must appear for single-word display names");
     const lines = reqWithFlags.input.split("\n");
     const p0Header = lines.find((l) => l.startsWith("[P0]")) || "";
     const p1Header = lines.find((l) => l.startsWith("[P1]")) || "";
-    assert(p0Header.includes("default_avatar") && p0Header.includes("no_bio") && p0Header.includes("numeric_handle"));
-    assert(!p1Header.includes("default_avatar") && !p1Header.includes("no_bio") && !p1Header.includes("numeric_handle"));
+    const p2Header = lines.find((l) => l.startsWith("[P2]")) || "";
+    assert(p0Header.includes("default_avatar") && p0Header.includes("no_bio") && p0Header.includes("numeric_handle") && p0Header.includes("one_word_name"));
+    assert(!p1Header.includes("default_avatar") && !p1Header.includes("no_bio") && !p1Header.includes("numeric_handle") && !p1Header.includes("one_word_name"));
+    assert(!p2Header.includes("one_word_name"), "CJK unspaced names must not be flagged as one_word_name");
   }
 
   // 12. offsetTimelineBelowTabs must not accumulate padding on hidden/zero-rect top posts or scrolled feeds

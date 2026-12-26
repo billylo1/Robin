@@ -924,6 +924,16 @@
     /^(?:user|account|guest|member|twitter|xuser|anon|bot)[_-]?\d{4,}$/i;
   var RE_GENERIC_NAME =
     /^(?:user|account|guest|member|anonymous|anon|no\s*name|unnamed)[\s_-]*\d*$/i;
+  var RE_UNSPACED_SCRIPT =
+    /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\u0e00-\u0e7f]/;
+
+  function isOneWordName(name) {
+    var trimmed = String(name || "").replace(/\s+/g, " ").trim();
+    if (!trimmed) return false;
+    if (!RE_HAS_LETTER.test(trimmed)) return false;
+    if (RE_UNSPACED_SCRIPT.test(trimmed)) return false;
+    return trimmed.indexOf(" ") === -1;
+  }
 
   function isGenericDefaultHandle(handle) {
     var h = String(handle || "").replace(/^@/, "").trim();
@@ -1000,6 +1010,7 @@
 
     var noRealName = hasNoRealName(meta.name, handle);
     if (noRealName) score += 2;
+    else if (isOneWordName(meta.name)) score += 1;
     if (meta.defaultProfileImage) score += 2;
     if (!meta.bio || !String(meta.bio).trim()) score += 1;
     if (
