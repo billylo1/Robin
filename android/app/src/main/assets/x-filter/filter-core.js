@@ -45,6 +45,8 @@
   var homeResponseSeen = false;
   var HOME_OP_RE = /\/graphql\/[^/]+\/(HomeLatestTimeline|HomeTimeline)(?:Query)?\b/;
   var QUALITY_TIMELINE_OP_RE = /\/graphql\/[^/]+\/(HomeLatestTimeline|HomeTimeline|GenericTimelineById|ListLatestTweetsTimeline|CommunityTweetsTimeline|TopicTimeline)(?:Query)?\b/;
+  var QUALITY_FALLBACK_OP_RE = /\/graphql\/[^/]+\/([A-Za-z0-9_]*(?:Timeline|Topic|Explore|Category|Interest|Feed)[A-Za-z0-9_]*)\b/i;
+  var QUALITY_EXCLUDED_OP_RE = /(?:TweetDetail|Conversation|UserTweets|UserMedia|UserLikes|Bookmarks|Likes|Notification|SearchTimeline)/i;
   var GRAPHQL_URL_RE = /\/graphql\/[^/]+\/[A-Za-z0-9_]*(?:Timeline|Tweet|Search|Explore|List|Community|Topic|Bookmark|Likes|Conversation|Profile|Feed)[A-Za-z0-9_]*/i;
   window.__ROBIN_QUALITY_FEED_ACTIVE__ = false;
 
@@ -99,8 +101,12 @@
     return m ? m[1] : "";
   }
   function qualityTimelineOpOf(url) {
-    var m = QUALITY_TIMELINE_OP_RE.exec(String(url || ""));
-    return m ? m[1] : "";
+    var s = String(url || "");
+    var m = QUALITY_TIMELINE_OP_RE.exec(s);
+    if (m) return m[1];
+    var fb = QUALITY_FALLBACK_OP_RE.exec(s);
+    if (fb && fb[1] && !QUALITY_EXCLUDED_OP_RE.test(fb[1])) return fb[1];
+    return "";
   }
   function noteHomeRequest(op, url, body) {
     var vars = null;
@@ -426,7 +432,28 @@
     if (topic && topic.body && topic.body.timeline && topic.body.timeline.instructions) {
       return topic.body.timeline.instructions;
     }
-    return [];
+    // Bounded recursive fallback for newer X topic/category/explore timeline wrappers.
+    function findInstructions(obj, depth) {
+      if (!obj || typeof obj !== "object" || depth > 7) return null;
+      if (Array.isArray(obj.instructions) && obj.instructions.length > 0) {
+        for (var j = 0; j < obj.instructions.length; j++) {
+          var inst = obj.instructions[j];
+          if (inst && (Array.isArray(inst.entries) || Array.isArray(inst.moduleItems) || inst.entry)) {
+            return obj.instructions;
+          }
+        }
+      }
+      var keys = Object.keys(obj);
+      for (var i = 0; i < keys.length; i++) {
+        var val = obj[keys[i]];
+        if (val && typeof val === "object" && !Array.isArray(val)) {
+          var found = findInstructions(val, depth + 1);
+          if (found) return found;
+        }
+      }
+      return null;
+    }
+    return findInstructions(d, 0) || [];
   }
 
   function collectHomeTimelineData(op, text, preparsed) {
@@ -452,6 +479,7 @@
       var stats = { localHidden: [], followedExempt: 0 };
       for (var i = 0; i < ins.length; i++) {
         var es = ins[i].entries || [];
+        if (ins[i].entry) es = es.concat([ins[i].entry]);
         for (var k = 0; k < es.length; k++) {
           var c = es[k].content || {};
           if (c.itemContent) {
@@ -465,6 +493,13 @@
             if (isFollowingOp || op === "HomeTimeline") collectRepost(ic);
             if (!isFollowingOp && onQualityPath) collectQualityCandidate(ic, batch, stats);
           }
+        }
+        var modItems = ins[i].moduleItems || [];
+        for (var mIdx = 0; mIdx < modItems.length; mIdx++) {
+          var mic = modItems[mIdx] && modItems[mIdx].item && modItems[mIdx].item.itemContent;
+          if (!mic) continue;
+          if (isFollowingOp || op === "HomeTimeline") collectRepost(mic);
+          if (!isFollowingOp && onQualityPath) collectQualityCandidate(mic, batch, stats);
         }
       }
       if (!isFollowingOp && onQualityPath) {
@@ -719,6 +754,7 @@
     hideKeywords: [],
     allowedLanguages: [],
     forYouQualityFilter: "ai",
+    forYouQualityStrictness: "balanced",
     fontScale: 1,
   };
 
@@ -760,6 +796,7 @@
     bot_profile: "Filtered \u00b7 Likely bot account",
     bot_account: "Filtered \u00b7 Likely bot account",
     cached_acct: "Filtered \u00b7 Repeat offender",
+    one_word_name: "Filtered \u00b7 One-word account",
     unfactual_claim: "Filtered \u00b7 Unfactual / misleading",
     invalid_argument: "Filtered \u00b7 Flawed argument",
   };
@@ -837,6 +874,29 @@
     var m = s && s.forYouQualityFilter;
     if (m === "off" || m === "local" || m === "ai") return m;
     return "ai";
+  }
+
+  function qualityStrictness(settings) {
+    var s = settings || currentSettings();
+    var v = s && s.forYouQualityStrictness;
+    if (v === "relaxed" || v === "balanced" || v === "strict") return v;
+    return "balanced";
+  }
+
+  function domDisplayNameFromCell(cell) {
+    if (!cell || !cell.querySelector) return "";
+    var article = cell.querySelector('article[data-testid="tweet"]');
+    if (!article || !article.querySelector) return "";
+    var userName = article.querySelector('[data-testid="User-Name"]');
+    if (!userName) return "";
+    var firstLink = userName.querySelector('a[href^="/"]');
+    var raw = firstLink ? firstLink.textContent || "" : "";
+    if (!raw) {
+      var full = userName.textContent || "";
+      var atIdx = full.indexOf("@");
+      raw = atIdx > 0 ? full.slice(0, atIdx) : "";
+    }
+    return String(raw).replace(/\s+/g, " ").trim();
   }
 
   function rememberQualityDecision(id, verdict, reason) {
@@ -3068,6 +3128,13 @@
     }
     var handle = handleFromCell(cell);
     if (handle && qualityHiddenHandles[handle]) return true;
+    if ((!id || !qualityDecisionById[id]) && qualityStrictness(settings) !== "relaxed") {
+      var domName = domDisplayNameFromCell(cell);
+      if (domName && isOneWordName(domName)) {
+        if (id) rememberQualityDecision(id, "hide", "one_word_name");
+        return true;
+      }
+    }
     return false;
   }
 

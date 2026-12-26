@@ -575,7 +575,11 @@ exports.classifyForYouFeed = onRequest(
 
       const data = await upstream.json();
       const aiHidden = parseDecisionVerdicts(postsToClassify, data, strictness);
-      res.status(200).json({ hidden: oneWordHidden.concat(aiHidden) });
+      const allHidden = oneWordHidden.concat(aiHidden);
+      console.log(
+        `classifyForYouFeed strictness=${strictness} total=${posts.length} oneWordHidden=${oneWordHidden.length} aiHidden=${aiHidden.length}`
+      );
+      res.status(200).json({ hidden: allHidden });
     } catch (err) {
       console.error("classifyForYouFeed failed:", err && err.message ? err.message : err);
       res.status(500).json({ error: "Classification failed", hidden: oneWordHidden });
