@@ -70,7 +70,7 @@ actor FeedQualityService {
     private static let tweetCacheTTL: TimeInterval = 24 * 60 * 60
     private static let maxAuthorCacheCount = 1000
     private static let authorCacheTTL: TimeInterval = 14 * 24 * 60 * 60
-    private static let dailyBatchLimit = 25
+    private static let dailyBatchLimit = 250
     private static let maxConcurrentRequests = 2
     private static let requestTimeout: TimeInterval = 6.0
     private static let strikePromotionReasons: Set<String> = [

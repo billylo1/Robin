@@ -540,7 +540,7 @@ function createSandbox(settings, pathname = "/home") {
   };
 }
 
-function makeTweetEntry({ entryId, id, handle = "someone", text = "Post text", promotedMeta = false, tweetPromoted = false, tweetDisplayType = null, itemType = null, clientEventComponent = null, injectionType = null }) {
+function makeTweetEntry({ entryId, id, handle = "someone", name = "Organic User", text = "Post text", promotedMeta = false, tweetPromoted = false, tweetDisplayType = null, itemType = null, clientEventComponent = null, injectionType = null }) {
   const result = {
     __typename: "Tweet",
     rest_id: id,
@@ -548,8 +548,8 @@ function makeTweetEntry({ entryId, id, handle = "someone", text = "Post text", p
     core: {
       user_results: {
         result: {
-          core: { screen_name: handle, name: handle },
-          legacy: { screen_name: handle, name: handle, following: false },
+          core: { screen_name: handle, name },
+          legacy: { screen_name: handle, name, following: false },
         },
       },
     },

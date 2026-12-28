@@ -272,7 +272,7 @@ final class FactCheckModelStore {
         #if DEBUG
         settings.minimumFetchInterval = 60
         #else
-        settings.minimumFetchInterval = 3600
+        settings.minimumFetchInterval = 900
         #endif
         remoteConfig.configSettings = settings
         remoteConfig.setDefaults([

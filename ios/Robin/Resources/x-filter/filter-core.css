@@ -494,12 +494,13 @@ article[data-testid="tweet"] [contenteditable="true"] * {
    cellInnerDiv and its direct child wrapper in layout at 1px so X's
    VirtualScroller ResizeObserver receives a valid (>0px) height regardless
    of which wrapper it observes, while hiding nested tweet content cleanly.
-   Gate quality-hide with :has(article[data-testid="tweet"]) so a recycled
-   cell hosting X's loading spinner or cursor is never hidden mid-scroll. */
+   Gate quality-hide with :has(article[data-testid="tweet"]) and other cell
+   hides with :not(:has([role="progressbar"])) so a recycled cell hosting X's
+   loading spinner or cursor is never hidden mid-scroll. */
 [data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]),
-[data-testid="cellInnerDiv"][data-mt-who-hide="1"],
-[data-testid="cellInnerDiv"][data-mt-live-hide="1"],
-[data-testid="cellInnerDiv"][data-mt-ad-hide="1"],
+[data-testid="cellInnerDiv"][data-mt-who-hide="1"]:not(:has([role="progressbar"])),
+[data-testid="cellInnerDiv"][data-mt-live-hide="1"]:not(:has([role="progressbar"])),
+[data-testid="cellInnerDiv"][data-mt-ad-hide="1"]:not(:has([role="progressbar"])),
 [data-testid="cellInnerDiv"]:has([data-testid="placementTracking"] article),
 [data-testid="cellInnerDiv"]:has([data-testid$="-impression-pixel"]) {
   height: 1px !important;
@@ -513,9 +514,9 @@ article[data-testid="tweet"] [contenteditable="true"] * {
   pointer-events: none !important;
 }
 [data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]) > *,
-[data-testid="cellInnerDiv"][data-mt-who-hide="1"] > *,
-[data-testid="cellInnerDiv"][data-mt-live-hide="1"] > *,
-[data-testid="cellInnerDiv"][data-mt-ad-hide="1"] > *,
+[data-testid="cellInnerDiv"][data-mt-who-hide="1"]:not(:has([role="progressbar"])) > *,
+[data-testid="cellInnerDiv"][data-mt-live-hide="1"]:not(:has([role="progressbar"])) > *,
+[data-testid="cellInnerDiv"][data-mt-ad-hide="1"]:not(:has([role="progressbar"])) > *,
 [data-testid="cellInnerDiv"]:has([data-testid="placementTracking"] article) > *,
 [data-testid="cellInnerDiv"]:has([data-testid$="-impression-pixel"]) > * {
   height: 1px !important;
@@ -531,15 +532,85 @@ article[data-testid="tweet"] [contenteditable="true"] * {
 }
 [data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]) > * > *,
 [data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]) article,
-[data-testid="cellInnerDiv"][data-mt-who-hide="1"] > * > *,
-[data-testid="cellInnerDiv"][data-mt-live-hide="1"] > * > *,
-[data-testid="cellInnerDiv"][data-mt-ad-hide="1"] > * > *,
-[data-testid="cellInnerDiv"][data-mt-ad-hide="1"] article,
+[data-testid="cellInnerDiv"][data-mt-who-hide="1"]:not(:has([role="progressbar"])) > * > *,
+[data-testid="cellInnerDiv"][data-mt-live-hide="1"]:not(:has([role="progressbar"])) > * > *,
+[data-testid="cellInnerDiv"][data-mt-ad-hide="1"]:not(:has([role="progressbar"])) > * > *,
+[data-testid="cellInnerDiv"][data-mt-ad-hide="1"]:not(:has([role="progressbar"])) article,
 [data-testid="cellInnerDiv"]:has([data-testid="placementTracking"] article) > * > *,
 [data-testid="cellInnerDiv"]:has([data-testid="placementTracking"] article) article,
 [data-testid="cellInnerDiv"]:has([data-testid$="-impression-pixel"]) > * > *,
 [data-testid="cellInnerDiv"]:has([data-testid$="-impression-pixel"]) article {
   display: none !important;
+}
+
+/* Inline recovery banner when all mounted posts in a quality-filtered view are hidden */
+#robin-all-filtered-banner,
+.robin-all-filtered-banner {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+  padding: 32px 20px !important;
+  margin: 12px 0 !important;
+  border-top: 1px solid rgba(128, 128, 128, 0.28) !important;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.28) !important;
+  background-color: rgba(128, 128, 128, 0.08) !important;
+  text-align: center !important;
+  font-family: TwitterChirp, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif !important;
+  -webkit-font-smoothing: antialiased !important;
+}
+#robin-all-filtered-banner .robin-all-filtered-content {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  gap: 8px !important;
+  max-width: 340px !important;
+  font-family: inherit !important;
+}
+#robin-all-filtered-banner .robin-all-filtered-title {
+  font-size: 16px !important;
+  font-weight: 700 !important;
+  line-height: 22px !important;
+  color: inherit !important;
+  margin: 0 !important;
+}
+#robin-all-filtered-banner .robin-all-filtered-subtitle {
+  font-size: 14px !important;
+  font-weight: 400 !important;
+  line-height: 20px !important;
+  color: inherit !important;
+  opacity: 0.78 !important;
+  margin: 0 0 6px 0 !important;
+}
+#robin-all-filtered-banner .robin-all-filtered-btn {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 10px 18px !important;
+  border-radius: 9999px !important;
+  border: 2px solid #60a5fa !important;
+  background-color: #1d4ed8 !important;
+  color: #ffffff !important;
+  font-family: inherit !important;
+  font-size: 14px !important;
+  font-weight: 700 !important;
+  line-height: 18px !important;
+  cursor: pointer !important;
+  -webkit-tap-highlight-color: transparent !important;
+}
+#robin-all-filtered-banner .robin-all-filtered-btn:hover {
+  background-color: #1e40af !important;
+}
+#robin-all-filtered-banner .robin-all-filtered-btn:focus-visible {
+  outline: 3px solid #93c5fd !important;
+  outline-offset: 2px !important;
+}
+#robin-all-filtered-banner .robin-all-filtered-btn:active {
+  background-color: #1e3a8a !important;
 }
 
 /* Revealed slop posts (user tapped show-filtered toggle) */

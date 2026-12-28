@@ -103,7 +103,7 @@ object FeedQualityService {
     private const val TWEET_CACHE_TTL_MS = 24L * 60 * 60 * 1000
     private const val MAX_AUTHOR_CACHE = 1000
     private const val AUTHOR_CACHE_TTL_MS = 14L * 24 * 60 * 60 * 1000
-    private const val DAILY_BATCH_LIMIT = 25
+    private const val DAILY_BATCH_LIMIT = 250
     private const val MAX_CONCURRENT_REQUESTS = 2
     private const val REQUEST_TIMEOUT_MS = 6000
     private val STRIKE_PROMOTION_REASONS = setOf(

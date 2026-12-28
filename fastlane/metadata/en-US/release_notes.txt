@@ -1,1 +1,1 @@
-Disabled the experimental Flipboard magazine integration in Following RSS Feed settings while keeping the private Following RSS Feed active.
+Fixed an issue where scrolling filtered feeds could turn the timeline blank, improved feed layout recovery, and raised the daily Smart AI filter batch limit.

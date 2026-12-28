@@ -772,8 +772,13 @@
   var qualityDeferredVisibleIds = {};
   var qualityRevealSlop = false;
   var qualityApplyPendingAfterScroll = false;
+  var qualityPendingAsyncAiAfterScroll = false;
   var scrollerNudgeScheduled = false;
   var scrollerNudgePendingAfterScroll = false;
+  var syntheticScrollDispatch = false;
+  var blankRecoveryTimer = null;
+  var blankRecoveryAttempts = 0;
+  var BLANK_RECOVERY_DELAYS_MS = [250, 750];
   var lastReportedQualityStatus = "";
   var lastQualityFeedKey = isQualityFeedPath()
     ? isHomePath()
@@ -824,6 +829,10 @@
     qualityAppliedHiddenIds = {};
     qualityDeferredVisibleIds = {};
     qualityRevealSlop = false;
+    qualityApplyPendingAfterScroll = false;
+    qualityPendingAsyncAiAfterScroll = false;
+    cancelBlankViewportRecovery();
+    removeAllFilteredBanner();
   }
 
   function reportQualityStatus() {
@@ -883,16 +892,47 @@
     return "balanced";
   }
 
+  function extractTextSkippingSvg(root) {
+    if (!root) return "";
+    var out = "";
+    function walk(node, depth) {
+      if (!node || depth > 10) return;
+      if (node.nodeType === 3) {
+        if (node.nodeValue) out += node.nodeValue;
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      var tag = String(node.tagName || "").toUpperCase();
+      if (tag === "SVG" || tag === "STYLE" || tag === "SCRIPT") return;
+      var kids = node.childNodes;
+      if (!kids || !kids.length) {
+        // Fallback for mock DOM elements whose own textContent is set without childNodes
+        if (typeof node.textContent === "string" && node.textContent) {
+          out += node.textContent;
+        }
+        return;
+      }
+      for (var i = 0; i < kids.length; i++) {
+        walk(kids[i], depth + 1);
+      }
+    }
+    walk(root, 0);
+    return out;
+  }
+
   function domDisplayNameFromCell(cell) {
     if (!cell || !cell.querySelector) return "";
-    var article = cell.querySelector('article[data-testid="tweet"]');
+    var article =
+      cell.matches && cell.matches('article[data-testid="tweet"]')
+        ? cell
+        : cell.querySelector('article[data-testid="tweet"]');
     if (!article || !article.querySelector) return "";
     var userName = article.querySelector('[data-testid="User-Name"]');
     if (!userName) return "";
     var firstLink = userName.querySelector('a[href^="/"]');
-    var raw = firstLink ? firstLink.textContent || "" : "";
-    if (!raw) {
-      var full = userName.textContent || "";
+    var raw = firstLink ? extractTextSkippingSvg(firstLink) : "";
+    if (!raw || raw.trim().indexOf("@") === 0) {
+      var full = extractTextSkippingSvg(userName);
       var atIdx = full.indexOf("@");
       raw = atIdx > 0 ? full.slice(0, atIdx) : "";
     }
@@ -1135,6 +1175,9 @@
     }
     var botReason = evaluateBotAccount(meta, accountExtra);
     if (botReason) return botReason;
+    if (qualityStrictness() !== "relaxed" && isOneWordName(meta.name)) {
+      return "one_word_name";
+    }
     return "";
   }
 
@@ -1556,6 +1599,8 @@
     }
     clearRobinExpands();
     clearTimelineTabPad();
+    cancelBlankViewportRecovery();
+    removeAllFilteredBanner();
   }
 
   function tabLabel(el) {
@@ -2599,25 +2644,300 @@
       s.id = "robin-quality-css";
       s.textContent =
         '[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]),' +
-        '[data-testid="cellInnerDiv"][data-mt-who-hide="1"],' +
-        '[data-testid="cellInnerDiv"][data-mt-live-hide="1"],' +
-        '[data-testid="cellInnerDiv"][data-mt-ad-hide="1"]' +
+        '[data-testid="cellInnerDiv"][data-mt-who-hide="1"]:not(:has([role="progressbar"])),' +
+        '[data-testid="cellInnerDiv"][data-mt-live-hide="1"]:not(:has([role="progressbar"])),' +
+        '[data-testid="cellInnerDiv"][data-mt-ad-hide="1"]:not(:has([role="progressbar"]))' +
         "{height:1px !important;min-height:0 !important;max-height:1px !important;padding:0 !important;margin:0 !important;border:0 !important;overflow:hidden !important;opacity:0 !important;pointer-events:none !important;}" +
         '[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]) > *,' +
-        '[data-testid="cellInnerDiv"][data-mt-who-hide="1"] > *,' +
-        '[data-testid="cellInnerDiv"][data-mt-live-hide="1"] > *,' +
-        '[data-testid="cellInnerDiv"][data-mt-ad-hide="1"] > *' +
+        '[data-testid="cellInnerDiv"][data-mt-who-hide="1"]:not(:has([role="progressbar"])) > *,' +
+        '[data-testid="cellInnerDiv"][data-mt-live-hide="1"]:not(:has([role="progressbar"])) > *,' +
+        '[data-testid="cellInnerDiv"][data-mt-ad-hide="1"]:not(:has([role="progressbar"])) > *' +
         "{height:1px !important;min-height:0 !important;max-height:1px !important;padding:0 !important;margin:0 !important;border:0 !important;overflow:hidden !important;visibility:hidden !important;opacity:0 !important;pointer-events:none !important;}" +
         '[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]) > * > *,' +
         '[data-testid="cellInnerDiv"][data-mt-quality-hide="1"]:has(article[data-testid="tweet"]) article,' +
-        '[data-testid="cellInnerDiv"][data-mt-who-hide="1"] > * > *,' +
-        '[data-testid="cellInnerDiv"][data-mt-live-hide="1"] > * > *,' +
-        '[data-testid="cellInnerDiv"][data-mt-ad-hide="1"] > * > *,' +
-        '[data-testid="cellInnerDiv"][data-mt-ad-hide="1"] article' +
+        '[data-testid="cellInnerDiv"][data-mt-who-hide="1"]:not(:has([role="progressbar"])) > * > *,' +
+        '[data-testid="cellInnerDiv"][data-mt-live-hide="1"]:not(:has([role="progressbar"])) > * > *,' +
+        '[data-testid="cellInnerDiv"][data-mt-ad-hide="1"]:not(:has([role="progressbar"])) > * > *,' +
+        '[data-testid="cellInnerDiv"][data-mt-ad-hide="1"]:not(:has([role="progressbar"])) article' +
         "{display:none !important;}";
       var parent = document.head || document.documentElement;
       if (parent && parent.appendChild) parent.appendChild(s);
     } catch (e) {}
+  }
+
+  function isHiddenFeedCell(cell) {
+    if (!cell || !cell.getAttribute) return false;
+    return (
+      cell.getAttribute("data-mt-quality-hide") === "1" ||
+      cell.getAttribute("data-mt-ad-hide") === "1" ||
+      cell.getAttribute("data-mt-who-hide") === "1" ||
+      cell.getAttribute("data-mt-live-hide") === "1" ||
+      cell.getAttribute("data-mt-keyword-hide") === "1" ||
+      cell.getAttribute("data-mt-language-hide") === "1" ||
+      cell.getAttribute("data-mt-robin-hide") === "1"
+    );
+  }
+
+  function countFeedVisibility() {
+    var cells = document.querySelectorAll
+      ? document.querySelectorAll('[data-testid="cellInnerDiv"]')
+      : [];
+    if (!cells.length && document.querySelectorAll) {
+      cells = document.querySelectorAll('[data-mt-xweb-cell="1"]');
+    }
+    var visibleTweets = 0;
+    var collapsedCells = 0;
+    var qualityHiddenCells = 0;
+    for (var i = 0; i < cells.length; i++) {
+      var cell = cells[i];
+      var hidden = isHiddenFeedCell(cell);
+      if (hidden) {
+        collapsedCells++;
+        if (cell.getAttribute && cell.getAttribute("data-mt-quality-hide") === "1") {
+          qualityHiddenCells++;
+        }
+        continue;
+      }
+      if (cell.closest && cell.closest('[data-mt-robin-hide="1"]')) {
+        continue;
+      }
+      var hasTweet = Boolean(
+        (cell.matches && cell.matches('article[data-testid="tweet"]')) ||
+          (cell.querySelector && cell.querySelector('article[data-testid="tweet"]')) ||
+          (cell.getAttribute &&
+            cell.getAttribute("data-mt-xweb-cell") === "1" &&
+            cell.matches &&
+            cell.matches('article, [role="article"]'))
+      );
+      if (hasTweet) visibleTweets++;
+    }
+    return {
+      visibleTweets: visibleTweets,
+      collapsedCells: collapsedCells,
+      qualityHiddenCells: qualityHiddenCells,
+    };
+  }
+
+  function removeAllFilteredBanner() {
+    try {
+      var existing =
+        document.getElementById && document.getElementById("robin-all-filtered-banner");
+      if (existing && existing.parentNode) {
+        existing.parentNode.removeChild(existing);
+      }
+    } catch (e) {}
+  }
+
+  function showAllFilteredBanner(hiddenCount) {
+    if (!isQualityFeedActive(currentSettings()) || qualityRevealSlop || !(hiddenCount > 0)) {
+      removeAllFilteredBanner();
+      return;
+    }
+    try {
+      var existing =
+        document.getElementById && document.getElementById("robin-all-filtered-banner");
+      var titleText =
+        hiddenCount > 0
+          ? "All " + hiddenCount + " posts here were filtered"
+          : "All posts here were filtered";
+      if (existing) {
+        var existingTitle =
+          existing.querySelector && existing.querySelector(".robin-all-filtered-title");
+        if (existingTitle) existingTitle.textContent = titleText;
+        return;
+      }
+      var firstCell =
+        document.querySelector && document.querySelector('[data-testid="cellInnerDiv"]');
+      var mountParent = null;
+      var beforeNode = null;
+      if (firstCell && firstCell.parentNode) {
+        if (firstCell.parentNode.parentNode) {
+          mountParent = firstCell.parentNode.parentNode;
+          beforeNode = firstCell.parentNode;
+        } else {
+          mountParent = firstCell.parentNode;
+          beforeNode = firstCell;
+        }
+      } else {
+        var col =
+          document.querySelector &&
+          (document.querySelector('[data-testid="primaryColumn"] section') ||
+            document.querySelector('[data-testid="primaryColumn"]'));
+        mountParent = col || document.body;
+      }
+      if (!mountParent || !mountParent.insertBefore && !mountParent.appendChild) return;
+
+      var banner = document.createElement("div");
+      banner.id = "robin-all-filtered-banner";
+      banner.className = "robin-all-filtered-banner";
+      banner.setAttribute("role", "status");
+
+      var content = document.createElement("div");
+      content.className = "robin-all-filtered-content";
+
+      var title = document.createElement("div");
+      title.className = "robin-all-filtered-title";
+      title.textContent = titleText;
+
+      var subtitle = document.createElement("div");
+      subtitle.className = "robin-all-filtered-subtitle";
+      subtitle.textContent = "No unfiltered posts remain in this view.";
+
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "robin-all-filtered-btn";
+      btn.textContent = "Show filtered posts";
+      btn.addEventListener("click", function (ev) {
+        if (ev && ev.preventDefault) ev.preventDefault();
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (typeof window.__ROBIN_SET_REVEAL_SLOP__ === "function") {
+          window.__ROBIN_SET_REVEAL_SLOP__(true);
+        }
+      });
+
+      content.appendChild(title);
+      content.appendChild(subtitle);
+      content.appendChild(btn);
+      banner.appendChild(content);
+
+      if (beforeNode && mountParent.insertBefore) {
+        mountParent.insertBefore(banner, beforeNode);
+      } else if (mountParent.appendChild) {
+        mountParent.appendChild(banner);
+      }
+    } catch (e) {}
+  }
+
+  function cancelBlankViewportRecovery() {
+    if (blankRecoveryTimer) {
+      clearTimeout(blankRecoveryTimer);
+      blankRecoveryTimer = null;
+    }
+    blankRecoveryAttempts = 0;
+  }
+
+  function dispatchVirtualScrollerSignals(includeResize) {
+    var hasScrollerUpdate = false;
+    try {
+      var s = window.scroller;
+      if (s && typeof s._update === "function") {
+        hasScrollerUpdate = true;
+        s._update();
+      }
+    } catch (e) {}
+    var prevSynthetic = syntheticScrollDispatch;
+    syntheticScrollDispatch = true;
+    try {
+      var makeEvent = function (type) {
+        if (typeof Event === "function") {
+          return new Event(type, { bubbles: false });
+        }
+        return { type: type };
+      };
+      if (typeof window.dispatchEvent === "function") {
+        window.dispatchEvent(makeEvent("scroll"));
+      }
+      var el = typeof feedScrollerEl === "function" ? feedScrollerEl() : null;
+      if (
+        el &&
+        el !== window &&
+        el !== document &&
+        el !== document.documentElement &&
+        el !== document.body &&
+        typeof el.dispatchEvent === "function"
+      ) {
+        el.dispatchEvent(makeEvent("scroll"));
+      }
+      if ((includeResize || !hasScrollerUpdate) && typeof window.dispatchEvent === "function") {
+        window.dispatchEvent(makeEvent("resize"));
+      }
+    } catch (e) {
+    } finally {
+      syntheticScrollDispatch = prevSynthetic;
+    }
+  }
+
+  function maybeScheduleBlankViewportRecovery() {
+    if (
+      !bootRevealed ||
+      scrolling ||
+      (!isHomePath() && !isQualityFeedPath()) ||
+      isWelcomeInterstitial()
+    ) {
+      cancelBlankViewportRecovery();
+      removeAllFilteredBanner();
+      return;
+    }
+    var vis = countFeedVisibility();
+    if (vis.visibleTweets > 0 || vis.collapsedCells === 0) {
+      cancelBlankViewportRecovery();
+      removeAllFilteredBanner();
+      return;
+    }
+    if (
+      document.querySelector &&
+      (document.querySelector('[data-testid="emptyState"]') ||
+        document.querySelector('[data-testid="error-detail"]'))
+    ) {
+      cancelBlankViewportRecovery();
+      removeAllFilteredBanner();
+      return;
+    }
+    if (blankRecoveryTimer) return;
+    if (blankRecoveryAttempts < BLANK_RECOVERY_DELAYS_MS.length) {
+      var delay = BLANK_RECOVERY_DELAYS_MS[blankRecoveryAttempts];
+      blankRecoveryTimer = setTimeout(function () {
+        blankRecoveryTimer = null;
+        if (
+          !bootRevealed ||
+          scrolling ||
+          (!isHomePath() && !isQualityFeedPath()) ||
+          isWelcomeInterstitial()
+        ) {
+          return;
+        }
+        var cur = countFeedVisibility();
+        if (cur.visibleTweets > 0 || cur.collapsedCells === 0) {
+          cancelBlankViewportRecovery();
+          removeAllFilteredBanner();
+          return;
+        }
+        blankRecoveryAttempts++;
+        dispatchVirtualScrollerSignals(true);
+        try {
+          var el = typeof feedScrollerEl === "function" ? feedScrollerEl() : null;
+          if (
+            el &&
+            typeof el.scrollHeight === "number" &&
+            typeof el.clientHeight === "number" &&
+            el.scrollHeight > el.clientHeight + 4
+          ) {
+            var y = typeof currentFeedScrollY === "function" ? currentFeedScrollY() : 0;
+            var prevSynth = syntheticScrollDispatch;
+            syntheticScrollDispatch = true;
+            try {
+              if (typeof nudgeFeedBy === "function") {
+                nudgeFeedBy(y > 0 ? -1 : 1);
+              }
+            } finally {
+              syntheticScrollDispatch = prevSynth;
+            }
+          }
+        } catch (e) {}
+        if (typeof queueMountedCells === "function") queueMountedCells();
+        if (typeof schedule === "function") schedule();
+        maybeScheduleBlankViewportRecovery();
+      }, delay);
+      return;
+    }
+    if (
+      !isFeedLoading() &&
+      vis.qualityHiddenCells > 0 &&
+      isQualityFeedActive(currentSettings()) &&
+      !qualityRevealSlop
+    ) {
+      showAllFilteredBanner(Math.max(currentQualityHiddenCount(), vis.qualityHiddenCells));
+    }
   }
 
   function nudgeVirtualScroller() {
@@ -2629,15 +2949,12 @@
         scrollerNudgePendingAfterScroll = true;
         return;
       }
-      try {
-        var s = window.scroller;
-        if (s && typeof s._update === "function") {
-          s._update();
-        }
-      } catch (e) {}
+      var s = window.scroller;
+      dispatchVirtualScrollerSignals(!s || typeof s._update !== "function");
       if (typeof queueMountedCells === "function" && queueMountedCells() > 0) {
         schedule();
       }
+      maybeScheduleBlankViewportRecovery();
     }
     if (typeof requestAnimationFrame === "function") {
       requestAnimationFrame(function () {
@@ -3071,7 +3388,7 @@
     return m ? m[1].toLowerCase() : "";
   }
 
-  function cellIsProtectedForScroll(cell, statusId) {
+  function cellIsProtectedForScroll(cell, statusId, allowInViewportDefer) {
     if (!cell || typeof cell.getBoundingClientRect !== "function") return false;
     if (cell.getAttribute && cell.getAttribute("data-mt-quality-hide") === "1") {
       return false;
@@ -3082,14 +3399,21 @@
         return false;
       }
       if (rect.height === 0 && rect.width === 0) return false;
-      if (rect.top < 0 || rect.bottom <= 0) return true;
+      // Strictly above viewport: collapsing height completely above y=0 shifts scroll anchor.
+      if (rect.bottom <= 0) return true;
       var viewportH =
-        window.innerHeight ||
-        (document.documentElement && document.documentElement.clientHeight) ||
-        800;
+        Math.max(
+          window.innerHeight || 0,
+          (document.documentElement && document.documentElement.clientHeight) || 0
+        ) || 800;
       if (statusId && qualityDeferredVisibleIds[statusId] && rect.top < viewportH) {
         return true;
       }
+      // Only defer in-viewport or partially-above-viewport cells on a late async Tier-2 AI
+      // arrival for a cell that is already mounted on screen. Newly virtualizer-mounted cells
+      // (filterCell) and synchronous Tier-1 / one_word_name hides collapse immediately.
+      if (!allowInViewportDefer) return false;
+      if (rect.top < 0) return true;
       var scrollY = Math.max(
         window.scrollY || 0,
         typeof currentFeedScrollY === "function" ? currentFeedScrollY() : 0
@@ -3149,11 +3473,12 @@
     return "cached_acct";
   }
 
-  function applyQualityCellState(cell, settings, protectScroll, qualityActive) {
+  function applyQualityCellState(cell, settings, protectScroll, qualityActive, isAsyncAiArrival) {
     var active =
       typeof qualityActive === "boolean"
         ? qualityActive
         : isQualityFeedActive(settings);
+    var id = statusIdFromCell(cell);
     if (!shouldQualityHideCell(cell, settings, active)) {
       unmarkQualityHide(cell);
       if (processedCellState && processedCellState.has(cell)) {
@@ -3161,7 +3486,6 @@
       }
       return false;
     }
-    var id = statusIdFromCell(cell);
     var reason = qualityReasonForCell(cell);
     if (id) noteQualityHidden(id, reason);
     if (qualityRevealSlop) {
@@ -3172,7 +3496,14 @@
       return false;
     }
     var alreadyHiddenOnce = Boolean(id && qualityAppliedHiddenIds[id]);
-    if (protectScroll && !alreadyHiddenOnce && cellIsProtectedForScroll(cell, id)) {
+    var allowInViewportDefer = Boolean(
+      isAsyncAiArrival && reason !== "one_word_name"
+    );
+    if (
+      protectScroll &&
+      !alreadyHiddenOnce &&
+      cellIsProtectedForScroll(cell, id, allowInViewportDefer)
+    ) {
       if (id) qualityDeferredVisibleIds[id] = true;
       cell.removeAttribute("data-mt-quality-revealed");
       cell.removeAttribute("data-mt-quality-label");
@@ -3189,7 +3520,7 @@
     return true;
   }
 
-  function hideQualityPosts(root, protectScroll) {
+  function hideQualityPosts(root, protectScroll, isAsyncAiArrival) {
     var settings = currentSettings();
     var scope = root && root.querySelectorAll ? root : document;
     var active = isQualityFeedActive(settings);
@@ -3215,14 +3546,19 @@
       cells = scope.querySelectorAll('[data-testid="cellInnerDiv"]');
     }
     for (var i = 0; i < cells.length; i++) {
-      applyQualityCellState(cells[i], settings, protectScroll, active);
+      applyQualityCellState(cells[i], settings, protectScroll, active, isAsyncAiArrival);
     }
     reportQualityStatus();
   }
 
   window.__ROBIN_SET_REVEAL_SLOP__ = function (reveal) {
     qualityRevealSlop = Boolean(reveal);
-    if (!qualityRevealSlop) qualityDeferredVisibleIds = {};
+    if (!qualityRevealSlop) {
+      qualityDeferredVisibleIds = {};
+    } else {
+      cancelBlankViewportRecovery();
+      removeAllFilteredBanner();
+    }
     hideQualityPosts(document, false);
     reportQualityStatus();
   };
@@ -3258,9 +3594,10 @@
       }
       if (scrolling) {
         qualityApplyPendingAfterScroll = true;
+        qualityPendingAsyncAiAfterScroll = true;
         reportQualityStatus();
       } else {
-        hideQualityPosts(document, true);
+        hideQualityPosts(document, true, true);
       }
     } catch (e) {}
   };
@@ -6141,7 +6478,10 @@
     if (!n || n.nodeType !== 1) return;
     if (
       n.id === "robin-caught-up-marker" ||
-      (n.classList && n.classList.contains("robin-caught-up-marker"))
+      n.id === "robin-all-filtered-banner" ||
+      (n.classList &&
+        (n.classList.contains("robin-caught-up-marker") ||
+          n.classList.contains("robin-all-filtered-banner")))
     ) {
       return;
     }
@@ -6418,6 +6758,7 @@
     maybeRetryWelcome(false);
     maybeRevealBoot();
     if (bootRevealed) notePinChrome();
+    if (bootRevealed) maybeScheduleBlankViewportRecovery();
     checkDOMHealth();
     reportQualityStatus();
     } finally {
@@ -6630,6 +6971,7 @@
   }
 
   function onFeedScroll(e) {
+    if (syntheticScrollDispatch) return;
     patchAndroidScroller(window.scroller);
     if (!bootRevealed) return;
     if (applyingPin) return;
@@ -6646,6 +6988,8 @@
     }
     if (!scrolling) {
       scrolling = true;
+      cancelBlankViewportRecovery();
+      removeAllFilteredBanner();
       // Drop the document observer for the whole gesture. Its callback runs
       // on every cell X mounts and was holding the virtualizer a full second
       // behind a fast fling (white viewport until the scroll slowed).
@@ -6657,8 +7001,10 @@
     scrollIdleTimer = setTimeout(function () {
       scrolling = false;
       if (qualityApplyPendingAfterScroll) {
+        var wasAsyncAi = qualityPendingAsyncAiAfterScroll;
         qualityApplyPendingAfterScroll = false;
-        hideQualityPosts(document, true);
+        qualityPendingAsyncAiAfterScroll = false;
+        hideQualityPosts(document, true, wasAsyncAi);
       }
       if (scrollerNudgePendingAfterScroll) {
         scrollerNudgePendingAfterScroll = false;
@@ -6680,6 +7026,7 @@
       }
       queueMountedCells();
       schedule();
+      maybeScheduleBlankViewportRecovery();
       trackViewedPosts();
       updateCaughtUpMarker();
     }, 120);

@@ -61,7 +61,7 @@ class FactCheckModelStore(
 
         val remoteConfig = Firebase.remoteConfig
         val configSettings = remoteConfigSettings {
-            minimumFetchIntervalInSeconds = if (BuildConfig.DEBUG) 60L else 3600L
+            minimumFetchIntervalInSeconds = if (BuildConfig.DEBUG) 60L else 900L
         }
         remoteConfig.setConfigSettingsAsync(configSettings)
         remoteConfig.setDefaultsAsync(
