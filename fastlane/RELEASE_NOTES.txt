@@ -1,3 +1,4 @@
+Renamed "Show Feed Tab" to "Show Topics Tab" in Settings and fixed it so topic tabs reliably hide when disabled, plus hid floating "Show N posts" popups and improved feed reliability.
 Fixed an issue where scrolling filtered feeds could turn the timeline blank, improved feed layout recovery, and raised the daily Smart AI filter batch limit.
 Disabled the experimental Flipboard magazine integration in Following RSS Feed settings while keeping the private Following RSS Feed active.
 Enhanced the Following RSS Feed in Settings so you can connect a Flipboard magazine you own and automatically populate it with posts from your X Following feed every 30 minutes (or sync on demand).

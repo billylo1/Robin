@@ -1,1 +1,1 @@
-Fixed an issue where scrolling filtered feeds could turn the timeline blank, improved feed layout recovery, and raised the daily Smart AI filter batch limit.
+Renamed "Show Feed Tab" to "Show Topics Tab" in Settings and fixed it so topic tabs reliably hide when disabled, plus hid floating "Show N posts" popups and improved feed reliability.

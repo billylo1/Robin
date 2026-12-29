@@ -393,12 +393,18 @@ enum XFilterInjector {
           } else {
             root.removeAttribute('data-mt-defer-feed-chrome');
           }
-          // Show Feed Tab: restore category tabs only. TopNavBar stays hidden.
+          // Show Topics Tab: restore category tabs and any hidden ancestors.
           if (!cfg.hidePageHeader) {
-            var hh = document.querySelectorAll('[data-testid="ScrollSnap-List"][data-mt-robin-hide], [role="tablist"][data-mt-robin-hide]');
+            var hh = document.querySelectorAll('[data-testid="ScrollSnap-List"], [data-testid="ScrollSnap-SwipeableList"], [role="tablist"]');
             for (var i = 0; i < hh.length; i++) {
-              hh[i].style.removeProperty('display');
-              hh[i].removeAttribute('data-mt-robin-hide');
+              var el = hh[i];
+              while (el && el !== root) {
+                if (el.getAttribute && el.getAttribute('data-mt-robin-hide') === '1') {
+                  el.style.removeProperty('display');
+                  el.removeAttribute('data-mt-robin-hide');
+                }
+                el = el.parentElement;
+              }
             }
           }
           window.__ROBIN_CSS_FONT_SCALE__ = true;

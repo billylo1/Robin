@@ -1,0 +1,1 @@
+Renamed "Show Feed Tab" to "Show Topics Tab" in Settings and fixed it so topic tabs reliably hide when disabled, plus hid floating "Show N posts" popups and improved feed reliability.

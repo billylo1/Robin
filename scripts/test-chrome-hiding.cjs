@@ -187,9 +187,17 @@ function matchesSingleToken(el, token) {
     return "";
   });
 
+  // ID selector: #id
+  let expectedId = null;
+  rest = rest.replace(/#([a-zA-Z0-9_-]+)/g, (_, id) => {
+    expectedId = id;
+    return "";
+  });
+
   // Tag name
   const tag = rest.trim().toUpperCase();
   if (tag && el.tagName !== tag) return false;
+  if (expectedId !== null && el.getAttribute("id") !== expectedId) return false;
 
   for (const cls of classes) {
     if (!el.classList.contains(cls)) return false;
@@ -839,6 +847,442 @@ function runTests() {
     assert.notStrictEqual(cardCell.style.getPropertyValue("display"), "none", "card cellInnerDiv must not be hidden by apps.apple.com link in post");
     assert.strictEqual(nagDialog.style.getPropertyValue("display"), "none", "real X open-app dialog must still be hidden");
     assert.strictEqual(nagBar.style.getPropertyValue("display"), "none", "real twitter:// nag bar must still be hidden");
+  }
+
+  // 11. Hide floating new-posts popup reminders ("Show N posts", "See new posts", classic pillLabel)
+  {
+    assert.ok(
+      iosCss.includes('html:not([data-mt-reveal-feed-chrome="1"]) [data-mt-new-posts-hide="1"]') &&
+        iosCss.includes('[data-testid="pillLabel"]') &&
+        iosCss.includes('[aria-label^="New posts are available"]'),
+      "filter-core.css must hide floating new-posts popup reminders"
+    );
+
+    const sb = createSandbox({ hidePageHeader: false });
+    // Simulate scrolled down (so autoClickNewPostsPill does not auto-click)
+    sb.docEl.scrollTop = 600;
+    sb.sandbox.scrollY = 600;
+
+    const main = createMockElement("main", { role: "main" });
+    const header = createMockElement(
+      "header",
+      { class: "x-page-header-surface sticky top-0" },
+      { computed: { position: "sticky" } }
+    );
+    const tablist = createMockElement("div", { role: "tablist" });
+    const followingTab = createMockElement("a", { role: "tab" }, { textContent: "Following" });
+    const techTab = createMockElement("a", { role: "tab" }, { textContent: "Tech" });
+    tablist.appendChild(followingTab);
+    tablist.appendChild(techTab);
+    header.appendChild(tablist);
+    main.appendChild(header);
+
+    // x-web floating pill: fixed pointer-events-none wrapper -> inner wrapper -> button "Show 26 posts"
+    const fixedWrap = createMockElement(
+      "div",
+      { class: "pointer-events-none fixed inset-x-0 top-14 z-30 flex justify-center" },
+      { computed: { position: "fixed", pointerEvents: "none" } }
+    );
+    const innerWrap = createMockElement(
+      "div",
+      { class: "pointer-events-auto" },
+      { computed: { position: "static", pointerEvents: "auto" } }
+    );
+    const showPostsBtn = createMockElement(
+      "button",
+      { type: "button", class: "rounded-full" },
+      { textContent: "Show 26 posts" }
+    );
+    innerWrap.appendChild(showPostsBtn);
+    fixedWrap.appendChild(innerWrap);
+    main.appendChild(fixedWrap);
+
+    // Classic X pill with role="status" + pillLabel + aria-label
+    const classicStatus = createMockElement(
+      "div",
+      { role: "status", "aria-live": "polite" },
+      { computed: { position: "fixed" } }
+    );
+    const classicBtn = createMockElement(
+      "div",
+      {
+        role: "button",
+        "aria-label": "New posts are available. Push the period key to go to the them.",
+      },
+      { textContent: "posted" }
+    );
+    const classicPillLabel = createMockElement(
+      "div",
+      { "data-testid": "pillLabel" },
+      { textContent: "posted" }
+    );
+    classicBtn.appendChild(classicPillLabel);
+    classicStatus.appendChild(classicBtn);
+    sb.bodyEl.appendChild(classicStatus);
+
+    // Variant buttons: aria-label masking textContent, comma counts, singular/plural, Japanese, Chinese
+    const maskedAriaBtn = createMockElement(
+      "button",
+      { "aria-label": "Scroll to top" },
+      { textContent: "Show 1,234 posts", computed: { position: "fixed" } }
+    );
+    const singlePostBtn = createMockElement(
+      "button",
+      {},
+      { textContent: "Show 1 post", computed: { position: "sticky" } }
+    );
+    const seeNewBtn = createMockElement(
+      "button",
+      {},
+      { textContent: "See new posts", computed: { position: "fixed" } }
+    );
+    const jpBtn = createMockElement(
+      "button",
+      {},
+      { textContent: "ポストを26件表示", computed: { position: "fixed" } }
+    );
+    const zhBtn = createMockElement(
+      "button",
+      {},
+      { textContent: "顯示 26 則貼文", computed: { position: "fixed" } }
+    );
+    sb.bodyEl.appendChild(maskedAriaBtn);
+    sb.bodyEl.appendChild(singlePostBtn);
+    sb.bodyEl.appendChild(seeNewBtn);
+    sb.bodyEl.appendChild(jpBtn);
+    sb.bodyEl.appendChild(zhBtn);
+
+    // Exclusions that must stay visible:
+    // (a) Button inside a tweet article
+    const art = createMockElement("article", { "data-testid": "tweet" });
+    const inTweetBtn = createMockElement("button", {}, { textContent: "Show 26 posts" });
+    art.appendChild(inTweetBtn);
+    main.appendChild(art);
+
+    // (b) Robin's own "Show filtered posts" recovery banner
+    const filteredBanner = createMockElement("div", { id: "robin-all-filtered-banner" });
+    const filteredBtn = createMockElement(
+      "button",
+      { class: "robin-all-filtered-btn" },
+      { textContent: "Show filtered posts" }
+    );
+    filteredBanner.appendChild(filteredBtn);
+    main.appendChild(filteredBanner);
+
+    // (c) Reply/thread/compose controls
+    const repliesBtn = createMockElement("button", {}, { textContent: "Show more replies" });
+    const threadBtn = createMockElement("button", {}, { textContent: "Show this thread" });
+    const newPostComposeBtn = createMockElement(
+      "button",
+      { "aria-label": "New post" },
+      { textContent: "New post" }
+    );
+    main.appendChild(repliesBtn);
+    main.appendChild(threadBtn);
+    main.appendChild(newPostComposeBtn);
+
+    // (d) Static inline cellInnerDiv must NOT be hidden with display:none
+    const inlineCell = createMockElement("div", { "data-testid": "cellInnerDiv" });
+    const inlineShowBtn = createMockElement(
+      "div",
+      { role: "button" },
+      { textContent: "Show 26 posts", computed: { position: "static" } }
+    );
+    inlineCell.appendChild(inlineShowBtn);
+    main.appendChild(inlineCell);
+
+    sb.bodyEl.appendChild(main);
+    sb.advanceBy(6000);
+
+    assert.strictEqual(
+      fixedWrap.getAttribute("data-mt-new-posts-hide"),
+      "1",
+      "x-web floating 'Show 26 posts' fixed wrapper must be hidden"
+    );
+    assert.strictEqual(
+      fixedWrap.style.getPropertyValue("display"),
+      "none",
+      "x-web floating 'Show 26 posts' fixed wrapper must have display:none"
+    );
+    assert.strictEqual(
+      tablist.style.getPropertyValue("display"),
+      "",
+      "category tablist must remain visible"
+    );
+    assert.strictEqual(
+      classicStatus.getAttribute("data-mt-new-posts-hide"),
+      "1",
+      "classic X role=status pillLabel wrapper must be hidden"
+    );
+    assert.strictEqual(
+      maskedAriaBtn.getAttribute("data-mt-new-posts-hide"),
+      "1",
+      "button with non-matching aria-label but 'Show 1,234 posts' text must be hidden"
+    );
+    assert.strictEqual(
+      singlePostBtn.getAttribute("data-mt-new-posts-hide"),
+      "1",
+      "'Show 1 post' pill must be hidden"
+    );
+    assert.strictEqual(
+      seeNewBtn.getAttribute("data-mt-new-posts-hide"),
+      "1",
+      "'See new posts' pill must be hidden"
+    );
+    assert.strictEqual(
+      jpBtn.getAttribute("data-mt-new-posts-hide"),
+      "1",
+      "Japanese new-posts pill must be hidden"
+    );
+    assert.strictEqual(
+      zhBtn.getAttribute("data-mt-new-posts-hide"),
+      "1",
+      "Chinese new-posts pill must be hidden"
+    );
+
+    assert.strictEqual(
+      inTweetBtn.getAttribute("data-mt-new-posts-hide"),
+      null,
+      "button inside a tweet article must never be hidden"
+    );
+    assert.strictEqual(
+      filteredBtn.getAttribute("data-mt-new-posts-hide"),
+      null,
+      "Robin's 'Show filtered posts' button must never be hidden"
+    );
+    assert.strictEqual(
+      repliesBtn.getAttribute("data-mt-new-posts-hide"),
+      null,
+      "'Show more replies' must never be hidden"
+    );
+    assert.strictEqual(
+      threadBtn.getAttribute("data-mt-new-posts-hide"),
+      null,
+      "'Show this thread' must never be hidden"
+    );
+    assert.strictEqual(
+      newPostComposeBtn.getAttribute("data-mt-new-posts-hide"),
+      null,
+      "singular 'New post' compose button must never be hidden"
+    );
+    assert.strictEqual(
+      inlineCell.getAttribute("data-mt-new-posts-hide"),
+      null,
+      "virtualized cellInnerDiv must never be display:none hidden"
+    );
+
+    // DOM recycling: if React reuses fixedWrap for an unrelated toast, it must unhide immediately
+    showPostsBtn.textContent = "Link copied to clipboard";
+    sb.sandbox.__ROBIN_ON_SETTINGS__();
+    assert.strictEqual(
+      fixedWrap.getAttribute("data-mt-new-posts-hide"),
+      null,
+      "recycled wrapper holding unrelated text must be unhidden"
+    );
+    assert.strictEqual(
+      fixedWrap.style.getPropertyValue("display"),
+      "",
+      "recycled wrapper must clear display:none"
+    );
+  }
+
+  // 12. Near-top autoClickNewPostsPill still clicks a hidden new-posts pill and synchronously restores the hide
+  {
+    const sb = createSandbox({ hidePageHeader: false });
+    sb.docEl.scrollTop = 0;
+    sb.sandbox.scrollY = 0;
+
+    const main = createMockElement("main", { role: "main" });
+    const wrap = createMockElement(
+      "div",
+      { class: "pointer-events-none fixed top-14" },
+      { computed: { position: "fixed", pointerEvents: "none" } }
+    );
+    let clickCount = 0;
+    let displayDuringClick = null;
+    let revealAttrDuringClick = null;
+    const pillBtn = createMockElement(
+      "button",
+      { type: "button" },
+      { textContent: "Show 12 posts" }
+    );
+    pillBtn.click = () => {
+      clickCount++;
+      displayDuringClick = wrap.style.getPropertyValue("display");
+      revealAttrDuringClick = sb.docEl.getAttribute("data-mt-reveal-feed-chrome");
+    };
+    wrap.appendChild(pillBtn);
+    main.appendChild(wrap);
+    sb.bodyEl.appendChild(main);
+
+    sb.advanceBy(6000);
+    // Confirm revealBoot hid the pill synchronously before lifting the boot cover
+    assert.strictEqual(
+      wrap.getAttribute("data-mt-new-posts-hide"),
+      "1",
+      "revealBoot must hide new-posts pill before lifting boot cover"
+    );
+    // Trigger a post-boot tick while near the top so autoClickNewPostsPill runs
+    sb.sandbox.__ROBIN_ON_SETTINGS__();
+    sb.advanceBy(100);
+
+    assert.ok(clickCount >= 1, "near-top autoClickNewPostsPill must still click the hidden pill");
+    assert.strictEqual(
+      displayDuringClick,
+      "",
+      "clickNewPostsControl must temporarily clear display:none during the click"
+    );
+    assert.strictEqual(
+      revealAttrDuringClick,
+      "1",
+      "clickNewPostsControl must set data-mt-reveal-feed-chrome=1 during the click"
+    );
+    assert.strictEqual(
+      wrap.getAttribute("data-mt-new-posts-hide"),
+      "1",
+      "wrapper must restore data-mt-new-posts-hide=1 synchronously after click"
+    );
+    assert.strictEqual(
+      wrap.style.getPropertyValue("display"),
+      "none",
+      "wrapper must restore display:none synchronously after click"
+    );
+    assert.strictEqual(
+      sb.docEl.getAttribute("data-mt-reveal-feed-chrome"),
+      null,
+      "data-mt-reveal-feed-chrome must be cleared synchronously after click"
+    );
+  }
+
+  // 16. CSS hides TopNavBar and main header.x-page-header-surface when mt-hide-page-header is set
+  {
+    assert.ok(
+      iosCss.includes('html.mt-hide-page-header[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-feed-chrome="1"]) [data-testid="TopNavBar"]'),
+      "filter-core.css must hide TopNavBar under mt-hide-page-header"
+    );
+    assert.ok(
+      iosCss.includes('html.mt-hide-page-header[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-feed-chrome="1"]) main header.x-page-header-surface'),
+      "filter-core.css must hide main header.x-page-header-surface under mt-hide-page-header"
+    );
+    assert.ok(
+      iosCss.includes('html.mt-hide-page-header[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-feed-chrome="1"]) main header:has([role="tablist"])'),
+      "filter-core.css must hide main header containing tablist under mt-hide-page-header"
+    );
+  }
+
+  // 17. New X Tailwind shell (no primaryColumn): hidePageHeader true -> false -> true lifecycle
+  {
+    const sb = createSandbox({ hidePageHeader: true });
+    const main = createMockElement("main");
+    const header = createMockElement("header", { class: "x-page-header-surface sticky top-0" });
+    const logoRow = createMockElement("div", {}, { rect: { top: 0, bottom: 53, left: 0, right: 390, width: 390, height: 53 } });
+    const subscribeLink = createMockElement("a", { href: "/i/premium_sign_up" }, { textContent: "Subscribe" });
+    logoRow.appendChild(subscribeLink);
+
+    const tabsWrap = createMockElement("div", {}, { rect: { top: 53, bottom: 109, left: 0, right: 390, width: 390, height: 56 } });
+    const tablist = createMockElement("div", { role: "tablist" });
+    tabsWrap.appendChild(tablist);
+
+    header.appendChild(logoRow);
+    header.appendChild(tabsWrap);
+    main.appendChild(header);
+    sb.bodyEl.appendChild(main);
+
+    sb.advanceBy(6000);
+
+    assert.strictEqual(
+      header.getAttribute("data-mt-robin-hide"),
+      "1",
+      "x-page-header-surface must be hidden when hidePageHeader=true"
+    );
+    assert.strictEqual(
+      header.style.display,
+      "none",
+      "x-page-header-surface must have display: none when hidePageHeader=true"
+    );
+
+    // Toggle Show Topics Tab ON (hidePageHeader -> false)
+    sb.sandbox.__ROBIN_SETTINGS__ = { ...sb.sandbox.__ROBIN_SETTINGS__, hidePageHeader: false };
+    sb.sandbox.__ROBIN_ON_SETTINGS__();
+    sb.advanceBy(100);
+
+    assert.strictEqual(
+      header.getAttribute("data-mt-robin-hide"),
+      null,
+      "x-page-header-surface must be restored when hidePageHeader=false"
+    );
+    assert.strictEqual(
+      tabsWrap.getAttribute("data-mt-robin-hide"),
+      null,
+      "tabsWrap must remain visible when hidePageHeader=false"
+    );
+    assert.strictEqual(
+      logoRow.getAttribute("data-mt-robin-hide"),
+      "1",
+      "logo/Subscribe row must stay hidden when hidePageHeader=false"
+    );
+
+    // Toggle Show Topics Tab OFF again (hidePageHeader -> true)
+    sb.sandbox.__ROBIN_SETTINGS__ = { ...sb.sandbox.__ROBIN_SETTINGS__, hidePageHeader: true };
+    sb.sandbox.__ROBIN_ON_SETTINGS__();
+    sb.advanceBy(100);
+
+    assert.strictEqual(
+      header.getAttribute("data-mt-robin-hide"),
+      "1",
+      "x-page-header-surface must be hidden again when hidePageHeader returns to true"
+    );
+  }
+
+  // 18. Legacy TopNavBar with ScrollSnap-List tablist: hidePageHeader true -> false -> true lifecycle
+  {
+    const sb = createSandbox({ hidePageHeader: true });
+    const bar = createMockElement("div", { "data-testid": "TopNavBar" });
+    const logoRow = createMockElement("div", {}, { rect: { top: 0, bottom: 53, left: 0, right: 390, width: 390, height: 53 } });
+    const tabsWrap = createMockElement("div", {}, { rect: { top: 53, bottom: 100, left: 0, right: 390, width: 390, height: 47 } });
+    const tablist = createMockElement("div", { "data-testid": "ScrollSnap-List", role: "tablist" });
+    tabsWrap.appendChild(tablist);
+    bar.appendChild(logoRow);
+    bar.appendChild(tabsWrap);
+    sb.bodyEl.appendChild(bar);
+
+    sb.advanceBy(6000);
+
+    assert.strictEqual(
+      bar.getAttribute("data-mt-robin-hide"),
+      "1",
+      "Legacy TopNavBar must be hidden when hidePageHeader=true"
+    );
+
+    sb.sandbox.__ROBIN_SETTINGS__ = { ...sb.sandbox.__ROBIN_SETTINGS__, hidePageHeader: false };
+    sb.sandbox.__ROBIN_ON_SETTINGS__();
+    sb.advanceBy(100);
+
+    assert.strictEqual(
+      bar.getAttribute("data-mt-robin-hide"),
+      null,
+      "Legacy TopNavBar must be restored when hidePageHeader=false"
+    );
+    assert.strictEqual(
+      tabsWrap.getAttribute("data-mt-robin-hide"),
+      null,
+      "Legacy tab row must be visible when hidePageHeader=false"
+    );
+    assert.strictEqual(
+      logoRow.getAttribute("data-mt-robin-hide"),
+      "1",
+      "Legacy logo row must stay hidden when hidePageHeader=false"
+    );
+
+    sb.sandbox.__ROBIN_SETTINGS__ = { ...sb.sandbox.__ROBIN_SETTINGS__, hidePageHeader: true };
+    sb.sandbox.__ROBIN_ON_SETTINGS__();
+    sb.advanceBy(100);
+
+    assert.strictEqual(
+      bar.getAttribute("data-mt-robin-hide"),
+      "1",
+      "Legacy TopNavBar must be hidden again when hidePageHeader returns to true"
+    );
   }
 
   console.log("ALL CHROME HIDING TESTS PASSED!");

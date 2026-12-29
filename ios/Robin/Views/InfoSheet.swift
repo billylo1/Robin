@@ -199,7 +199,7 @@ struct InfoSheet: View {
 
                 Section("Filter") {
                     Toggle(
-                        "Show Feed Tab",
+                        "Show Topics Tab",
                         isOn: invertedBinding(\.hidePageHeader)
                     )
                     Toggle(

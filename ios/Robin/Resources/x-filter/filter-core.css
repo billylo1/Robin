@@ -26,7 +26,7 @@ a[href*="quick_promote_web"],
 /*
  * Home: hide X's avatar / logo / Subscribe. The category tab strip often
  * mounts inside TopNavBar / the banner after first paint, so those containers
- * are hidden only when they do not contain the tabs. "Show Feed Tab"
+ * are hidden only when they do not contain the tabs. "Show Topics Tab"
  * (no mt-hide-page-header) leaves the strip visible. JS peels the avatar row
  * off when the strip shares that container.
  *
@@ -46,7 +46,7 @@ html[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-
   display: none !important;
 }
 
-/* When TopNavBar / banner hosts the category tab strip ("Show Feed Tab" on),
+/* When TopNavBar / banner hosts the category tab strip ("Show Topics Tab" on),
    immediately hide sibling branches that do not contain the tablist (avatar,
    X logo, Subscribe) via CSS so they never flash back on back-navigation or
    during scrolling while JS ticks are deferred. */
@@ -59,9 +59,14 @@ html[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-
   display: none !important;
 }
 
-/* Home tabs sit in the timeline column, not TopNavBar. Leaving them in flow
-   until the deferred JS hide shifts the feed by about that row. */
-html.mt-hide-page-header[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]) div[data-testid="ScrollSnap-List"][role="tablist"] {
+/* Home tabs sit in the timeline column or header. When "Show Topics Tab" is off
+   (mt-hide-page-header), hide the chrome containers and tablist immediately. */
+html.mt-hide-page-header[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-feed-chrome="1"]) [data-testid="TopNavBar"]:not(:has(article[data-testid="tweet"])):not(:has([data-testid="cellInnerDiv"])),
+html.mt-hide-page-header[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-feed-chrome="1"]) header[role="banner"]:not(:has(article[data-testid="tweet"])):not(:has([data-testid="cellInnerDiv"])),
+html.mt-hide-page-header[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-feed-chrome="1"]) main header.x-page-header-surface:not(:has(article[data-testid="tweet"])):not(:has([data-testid="cellInnerDiv"])),
+html.mt-hide-page-header[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]):not([data-mt-reveal-feed-chrome="1"]) main header:has([role="tablist"]):not(:has(article[data-testid="tweet"])):not(:has([data-testid="cellInnerDiv"])),
+html.mt-hide-page-header[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]) div[data-testid="ScrollSnap-List"][role="tablist"],
+html.mt-hide-page-header[data-mt-home="1"]:not([data-mt-defer-feed-chrome="1"]) [data-testid="primaryColumn"] [role="tablist"]:not(:has(article[data-testid="tweet"])) {
   display: none !important;
 }
 
@@ -217,6 +222,24 @@ html.mt-hide-compose a[href="/compose/tweet"],
 html.mt-hide-compose a[href="/compose/post/"],
 html.mt-hide-compose button[aria-label="Post"].pointer-events-auto.size-12,
 html.mt-hide-compose div.pointer-events-none.sticky:has(> button[aria-label="Post"]) {
+  display: none !important;
+}
+
+/* Floating "Show N posts" / "See new posts" popup reminders (always hidden;
+   data-mt-reveal-feed-chrome briefly lifts the hide during near-top auto-click) */
+html:not([data-mt-reveal-feed-chrome="1"]) [data-mt-new-posts-hide="1"],
+html[data-mt-home="1"]:not([data-mt-reveal-feed-chrome="1"]) [data-testid="pillLabel"],
+html[data-mt-home="1"]:not([data-mt-reveal-feed-chrome="1"]) div[role="status"]:has([data-testid="pillLabel"]),
+html[data-mt-home="1"]:not([data-mt-reveal-feed-chrome="1"]) [role="button"]:has([data-testid="pillLabel"]),
+html[data-mt-home="1"]:not([data-mt-reveal-feed-chrome="1"]) button:has([data-testid="pillLabel"]),
+html[data-mt-home="1"]:not([data-mt-reveal-feed-chrome="1"]) [aria-label^="New posts are available"]:not(article *),
+html[data-mt-home="1"]:not([data-mt-reveal-feed-chrome="1"]) [aria-label^="New Tweets are available"]:not(article *),
+html[data-mt-home="1"]:not([data-mt-reveal-feed-chrome="1"]) button[aria-label^="Show "][aria-label$=" posts"]:not(.robin-all-filtered-btn):not(article *):not([data-testid="cellInnerDiv"] *),
+html[data-mt-home="1"]:not([data-mt-reveal-feed-chrome="1"]) button[aria-label^="Show "][aria-label$=" post"]:not(.robin-all-filtered-btn):not(article *):not([data-testid="cellInnerDiv"] *),
+html[data-mt-home="1"]:not([data-mt-reveal-feed-chrome="1"]) [role="button"][aria-label^="Show "][aria-label$=" posts"]:not(.robin-all-filtered-btn):not(article *):not([data-testid="cellInnerDiv"] *),
+html[data-mt-home="1"]:not([data-mt-reveal-feed-chrome="1"]) [role="button"][aria-label^="Show "][aria-label$=" post"]:not(.robin-all-filtered-btn):not(article *):not([data-testid="cellInnerDiv"] *),
+html[data-mt-home="1"]:not([data-mt-reveal-feed-chrome="1"]) [aria-label="See new posts"]:not(article *):not([data-testid="cellInnerDiv"] *),
+html[data-mt-home="1"]:not([data-mt-reveal-feed-chrome="1"]) [aria-label="Show new posts"]:not(article *):not([data-testid="cellInnerDiv"] *) {
   display: none !important;
 }
 
@@ -627,6 +650,59 @@ article[data-testid="tweet"] [contenteditable="true"] * {
   letter-spacing: 0.02em;
   color: #d97706;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+/* Toast shown when a post is hidden after tapping "Read more..." / "Show more" */
+#robin-filter-toast,
+.robin-filter-toast {
+  position: fixed !important;
+  left: 16px !important;
+  right: 16px !important;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px)) !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  z-index: 2147483647 !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 10px !important;
+  box-sizing: border-box !important;
+  width: fit-content !important;
+  max-width: min(calc(100vw - 32px), 420px) !important;
+  padding: 10px 16px !important;
+  border-radius: 16px !important;
+  border: 1.5px solid #60a5fa !important;
+  background-color: #0f172a !important;
+  color: #f8fafc !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35) !important;
+  font-family: TwitterChirp, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  line-height: 18px !important;
+  letter-spacing: 0.005em !important;
+  cursor: pointer !important;
+  -webkit-tap-highlight-color: transparent !important;
+  -webkit-font-smoothing: antialiased !important;
+}
+#robin-filter-toast .robin-filter-toast-icon,
+.robin-filter-toast .robin-filter-toast-icon {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-shrink: 0 !important;
+  width: 20px !important;
+  height: 20px !important;
+  border-radius: 9999px !important;
+  background-color: #1d4ed8 !important;
+  border: 1px solid #93c5fd !important;
+  color: #f8fafc !important;
+  font-size: 12px !important;
+  font-weight: 800 !important;
+  line-height: 1 !important;
+}
+#robin-filter-toast .robin-filter-toast-text,
+.robin-filter-toast .robin-filter-toast-text {
+  color: #f8fafc !important;
+  overflow-wrap: anywhere !important;
 }
 [data-testid="cellInnerDiv"][data-mt-quality-revealed="1"] article[data-testid="tweet"] {
   opacity: 0.78;

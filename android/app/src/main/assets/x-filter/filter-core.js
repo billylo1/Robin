@@ -831,8 +831,260 @@
     qualityRevealSlop = false;
     qualityApplyPendingAfterScroll = false;
     qualityPendingAsyncAiAfterScroll = false;
+    recentReadMoreExpansions = [];
     cancelBlankViewportRecovery();
     removeAllFilteredBanner();
+  }
+
+  var READ_MORE_HIDE_TOAST_WINDOW_MS = 10000;
+  var FILTER_TOAST_DURATION_MS = 4500;
+  var RE_READ_MORE_LABEL = /^(?:read|show)\s+more(?:\.{2,3}|\u2026)?$/i;
+  var recentReadMoreExpansions = [];
+  var filterToastTimer = null;
+
+  var COMMON_LANGUAGE_NAMES = {
+    en: "English",
+    es: "Spanish",
+    fr: "French",
+    de: "German",
+    ja: "Japanese",
+    zh: "Chinese",
+    ko: "Korean",
+    pt: "Portuguese",
+    ru: "Russian",
+    ar: "Arabic",
+    hi: "Hindi",
+    it: "Italian",
+    tr: "Turkish",
+    nl: "Dutch",
+    pl: "Polish",
+    vi: "Vietnamese",
+    th: "Thai",
+    id: "Indonesian",
+    uk: "Ukrainian",
+    he: "Hebrew",
+    el: "Greek",
+    sv: "Swedish",
+    da: "Danish",
+    fi: "Finnish",
+    no: "Norwegian",
+    cs: "Czech",
+    ro: "Romanian",
+    hu: "Hungarian",
+    fa: "Persian",
+  };
+
+  function pruneRecentReadMoreExpansions(now) {
+    if (!recentReadMoreExpansions.length) return;
+    var kept = [];
+    for (var i = 0; i < recentReadMoreExpansions.length; i++) {
+      var entry = recentReadMoreExpansions[i];
+      if (entry && now - entry.at <= READ_MORE_HIDE_TOAST_WINDOW_MS) {
+        kept.push(entry);
+      }
+    }
+    recentReadMoreExpansions = kept;
+  }
+
+  function isReadMoreControl(target, cell) {
+    var el = target && target.nodeType === 3 ? target.parentElement : target;
+    if (!el || !cell) return false;
+    if (el.closest) {
+      var userName = el.closest('[data-testid="User-Name"]');
+      if (userName && nodeContains(cell, userName)) return false;
+      var group = el.closest('[role="group"]');
+      if (group && nodeContains(cell, group)) return false;
+      var showMore = el.closest('[data-testid="tweet-text-show-more-link"]');
+      if (showMore && nodeContains(cell, showMore)) return true;
+    }
+    var cur = el;
+    while (cur && cur !== cell) {
+      if (cur.getAttribute && cur.getAttribute("data-testid") === "tweetText") {
+        cur = cur.parentElement;
+        continue;
+      }
+      var txt = String(cur.textContent || "")
+        .replace(/[\u200B-\u200D\uFEFF]/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (txt && txt.length <= 30 && RE_READ_MORE_LABEL.test(txt)) {
+        var isInteractive =
+          cur.tagName === "BUTTON" ||
+          cur.tagName === "A" ||
+          (cur.getAttribute && cur.getAttribute("role") === "button");
+        var interactiveAncestor =
+          !isInteractive && cur.closest
+            ? cur.closest('button, a, [role="button"]')
+            : null;
+        var inTweetText =
+          cur.closest && cur.closest('[data-testid="tweetText"]');
+        if (
+          isInteractive ||
+          (interactiveAncestor && nodeContains(cell, interactiveAncestor)) ||
+          !inTweetText
+        ) {
+          return true;
+        }
+      }
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function onReadMoreClick(ev) {
+    try {
+      var el = ev && ev.target;
+      if (!el) return;
+      if (el.nodeType === 3) el = el.parentElement;
+      if (!el || el.nodeType !== 1) return;
+      var cell = closestTimelineCell(el);
+      if (!cell || isHiddenFeedCell(cell)) return;
+      if (!isReadMoreControl(el, cell)) return;
+      var now = Date.now();
+      pruneRecentReadMoreExpansions(now);
+      var statusId = statusIdFromCell(cell);
+      var next = [];
+      for (var i = 0; i < recentReadMoreExpansions.length; i++) {
+        var entry = recentReadMoreExpansions[i];
+        if (!entry) continue;
+        if (entry.cell === cell) continue;
+        if (statusId && entry.statusId && entry.statusId === statusId) continue;
+        next.push(entry);
+      }
+      next.push({ cell: cell, statusId: statusId, at: now });
+      if (next.length > 5) next = next.slice(next.length - 5);
+      recentReadMoreExpansions = next;
+    } catch (e) {}
+  }
+
+  function consumeRecentReadMoreExpansion(cell) {
+    if (!cell || !recentReadMoreExpansions.length) return false;
+    var now = Date.now();
+    pruneRecentReadMoreExpansions(now);
+    if (!recentReadMoreExpansions.length) return false;
+    var cellStatusId = statusIdFromCell(cell);
+    for (var i = recentReadMoreExpansions.length - 1; i >= 0; i--) {
+      var entry = recentReadMoreExpansions[i];
+      if (!entry) continue;
+      if (
+        entry.cell === cell ||
+        (cellStatusId && entry.statusId && entry.statusId === cellStatusId)
+      ) {
+        recentReadMoreExpansions.splice(i, 1);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function formatLanguageName(code) {
+    var base = String(code || "")
+      .trim()
+      .toLowerCase()
+      .split("-")[0];
+    if (!base) return "";
+    if (COMMON_LANGUAGE_NAMES[base]) return COMMON_LANGUAGE_NAMES[base];
+    try {
+      if (typeof Intl !== "undefined" && typeof Intl.DisplayNames === "function") {
+        var dn = new Intl.DisplayNames(["en"], { type: "language" });
+        var resolved = dn.of(base);
+        if (resolved && resolved.toLowerCase() !== base) return resolved;
+      }
+    } catch (e) {}
+    return "";
+  }
+
+  function formatHiddenPostToastMessage(kind, detail) {
+    if (kind === "keyword") {
+      var kw = String(detail || "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (kw) {
+        if (kw.length > 32) kw = kw.slice(0, 31) + "\u2026";
+        return 'Post hidden \u2014 matched muted keyword "' + kw + '"';
+      }
+      return "Post hidden \u2014 matched a muted keyword";
+    }
+    if (kind === "language") {
+      var langName = formatLanguageName(detail);
+      return langName
+        ? "Post hidden \u2014 " + langName + " is outside your allowed languages"
+        : "Post hidden \u2014 filtered by your language filter";
+    }
+    if (kind === "quality") {
+      var label = qualityReasonLabel(detail).replace(
+        /^Filtered\s*\u00b7\s*/i,
+        ""
+      );
+      return "Post hidden \u2014 " + label;
+    }
+    if (kind === "ad") {
+      return "Post hidden \u2014 promoted post";
+    }
+    return "Post hidden by your filter";
+  }
+
+  function dismissFilterToast() {
+    if (filterToastTimer !== null) {
+      clearTimeout(filterToastTimer);
+      filterToastTimer = null;
+    }
+    try {
+      var existing =
+        document.getElementById && document.getElementById("robin-filter-toast");
+      if (existing) {
+        if (existing.remove) existing.remove();
+        else if (existing.parentNode && existing.parentNode.removeChild) {
+          existing.parentNode.removeChild(existing);
+        }
+      }
+    } catch (e) {}
+  }
+
+  function showFilterToast(message) {
+    if (!message) return;
+    try {
+      var mount = document.body || document.documentElement;
+      if (!mount || typeof document.createElement !== "function") return;
+      var toast =
+        document.getElementById && document.getElementById("robin-filter-toast");
+      if (!toast) {
+        toast = document.createElement("div");
+        toast.id = "robin-filter-toast";
+        toast.className = "robin-filter-toast";
+        toast.setAttribute("role", "status");
+        toast.setAttribute("aria-live", "polite");
+        var icon = document.createElement("span");
+        icon.className = "robin-filter-toast-icon";
+        icon.setAttribute("aria-hidden", "true");
+        icon.textContent = "i";
+        var textSpan = document.createElement("span");
+        textSpan.className = "robin-filter-toast-text";
+        toast.appendChild(icon);
+        toast.appendChild(textSpan);
+        if (typeof toast.addEventListener === "function") {
+          toast.addEventListener("click", dismissFilterToast, false);
+        }
+        mount.appendChild(toast);
+      }
+      var msgNode = toast.querySelector
+        ? toast.querySelector(".robin-filter-toast-text")
+        : null;
+      if (msgNode) msgNode.textContent = message;
+      else toast.textContent = message;
+      if (filterToastTimer !== null) {
+        clearTimeout(filterToastTimer);
+      }
+      filterToastTimer = setTimeout(function () {
+        filterToastTimer = null;
+        dismissFilterToast();
+      }, FILTER_TOAST_DURATION_MS);
+    } catch (e) {}
+  }
+
+  function maybeNotifyExpandedPostHidden(cell, kind, detail) {
+    if (!consumeRecentReadMoreExpansion(cell)) return;
+    showFilterToast(formatHiddenPostToastMessage(kind, detail));
   }
 
   function reportQualityStatus() {
@@ -1471,7 +1723,10 @@
       if (seen[key]) continue;
       seen[key] = true;
       var re = compileKeyword(phrase);
-      if (re) keywordPatterns.push(re);
+      if (re) {
+        re._robinKeyword = phrase;
+        keywordPatterns.push(re);
+      }
     }
     return keywordPatterns;
   }
@@ -1500,6 +1755,18 @@
     if (!el) return;
     el.setAttribute("data-mt-robin-hide", "1");
     el.style.setProperty("display", "none", "important");
+  }
+
+  function markNewPostsHide(el) {
+    if (!el) return;
+    el.setAttribute("data-mt-new-posts-hide", "1");
+    el.style.setProperty("display", "none", "important");
+  }
+
+  function unmarkNewPostsHide(el) {
+    if (!el || el.getAttribute("data-mt-new-posts-hide") !== "1") return;
+    el.style.removeProperty("display");
+    el.removeAttribute("data-mt-new-posts-hide");
   }
 
   function setImportant(el, prop, value) {
@@ -1596,6 +1863,10 @@
       var el = nodes[i];
       el.style.removeProperty("display");
       el.removeAttribute("data-mt-robin-hide");
+    }
+    var npNodes = document.querySelectorAll("[data-mt-new-posts-hide]");
+    for (var npi = 0; npi < npNodes.length; npi++) {
+      unmarkNewPostsHide(npNodes[npi]);
     }
     clearRobinExpands();
     clearTimelineTabPad();
@@ -3034,7 +3305,10 @@
     el.setAttribute("data-mt-ad-hide", "1");
     syncCellAriaHidden(el);
     updateCellHideDisplay(el);
-    if (!wasHidden) nudgeVirtualScroller();
+    if (!wasHidden) {
+      nudgeVirtualScroller();
+      maybeNotifyExpandedPostHidden(el, "ad", "");
+    }
   }
 
   function unmarkAdHide(el) {
@@ -3330,7 +3604,7 @@
     if (hadHide) nudgeVirtualScroller();
   }
 
-  function markQualityHide(el, statusId) {
+  function markQualityHide(el, statusId, reason) {
     if (!el) return;
     var wasHidden = el.getAttribute("data-mt-quality-hide") === "1";
     ensureQualityCssActive();
@@ -3347,7 +3621,10 @@
     }
     syncCellAriaHidden(el);
     updateCellHideDisplay(el);
-    if (!wasHidden) nudgeVirtualScroller();
+    if (!wasHidden) {
+      nudgeVirtualScroller();
+      maybeNotifyExpandedPostHidden(el, "quality", reason);
+    }
   }
 
   function markQualityRevealed(el, reason, statusId) {
@@ -3513,7 +3790,7 @@
       }
       return false;
     }
-    markQualityHide(cell, id);
+    markQualityHide(cell, id, reason);
     if (processedCellState && processedCellState.has(cell)) {
       recordProcessedCell(cell, settings, { qualityActive: active });
     }
@@ -3609,10 +3886,14 @@
     updateCellHideDisplay(el);
   }
 
-  function markKeywordHide(el) {
+  function markKeywordHide(el, matchedKeyword) {
     if (!el) return;
+    var wasHidden = el.getAttribute("data-mt-keyword-hide") === "1";
     el.setAttribute("data-mt-keyword-hide", "1");
     updateCellHideDisplay(el);
+    if (!wasHidden) {
+      maybeNotifyExpandedPostHidden(el, "keyword", matchedKeyword);
+    }
   }
 
   function unmarkLanguageHide(el) {
@@ -3622,10 +3903,14 @@
     updateCellHideDisplay(el);
   }
 
-  function markLanguageHide(el) {
+  function markLanguageHide(el, detectedLang) {
     if (!el) return;
+    var wasHidden = el.getAttribute("data-mt-language-hide") === "1";
     el.setAttribute("data-mt-language-hide", "1");
     updateCellHideDisplay(el);
+    if (!wasHidden) {
+      maybeNotifyExpandedPostHidden(el, "language", detectedLang);
+    }
   }
 
   var KEYWORD_EXTRA_SELECTOR =
@@ -3834,18 +4119,24 @@
     }
   }
 
-  function textHitsKeyword(text, patterns) {
-    if (!text) return false;
+  function findMatchedKeyword(text, patterns) {
+    if (!text) return "";
     var split = null;
     for (var i = 0; i < patterns.length; i++) {
       var re = patterns[i];
       try {
-        if (re.test(text)) return true;
+        if (re.test(text)) return re._robinKeyword || "muted keyword";
         if (split === null) split = splitCompoundTokens(text);
-        if (split !== text && re.test(split)) return true;
+        if (split !== text && re.test(split)) {
+          return re._robinKeyword || "muted keyword";
+        }
       } catch (e) {}
     }
-    return false;
+    return "";
+  }
+
+  function textHitsKeyword(text, patterns) {
+    return Boolean(findMatchedKeyword(text, patterns));
   }
 
   function hideKeywordPosts(root) {
@@ -3869,7 +4160,8 @@
         continue;
       }
       var text = cellKeywordBlob(cell);
-      if (text && textHitsKeyword(text, patterns)) markKeywordHide(cell);
+      var matchedKw = text ? findMatchedKeyword(text, patterns) : "";
+      if (matchedKw) markKeywordHide(cell, matchedKw);
       else unmarkKeywordHide(cell);
     }
   }
@@ -3977,7 +4269,7 @@
         }
       }
       if (hasAllowed) unmarkLanguageHide(cell);
-      else markLanguageHide(cell);
+      else markLanguageHide(cell, langs[0]);
     }
   }
 
@@ -3999,13 +4291,11 @@
     root.classList.toggle("mt-hide-for-you", !!settings.hideForYouTab);
     root.classList.add("mt-hide-compose");
     root.classList.toggle("mt-hide-live", !!settings.hideLiveContent);
-    // Show Feed Tab: restore category tabs only. TopNavBar / banner stay hidden.
+    // Show Topics Tab: restore category tabs and any hidden ancestors. Avatar / logo / Subscribe get peeled again in hideTopChromeRoot.
     if (!settings.hidePageHeader) {
-      var headerHides = document.querySelectorAll(
-        '[data-testid="ScrollSnap-List"][data-mt-robin-hide], [role="tablist"][data-mt-robin-hide]'
-      );
-      for (var hi = 0; hi < headerHides.length; hi++) {
-        var hEl = headerHides[hi];
+      var headerTabs = document.querySelectorAll(TOP_CHROME_TABLIST);
+      for (var hi = 0; hi < headerTabs.length; hi++) {
+        var hEl = headerTabs[hi];
         while (hEl && hEl !== root) {
           if (hEl.getAttribute && hEl.getAttribute("data-mt-robin-hide") === "1") {
             hEl.style.removeProperty("display");
@@ -4129,8 +4419,16 @@
    * after first paint — never display:none the whole node once it does.
    * Peel off sibling branches instead so the strip stays.
    */
-  function hideTopChromeRoot(root) {
-    if (!root || (root.querySelector && root.querySelector('article[data-testid="tweet"]'))) {
+  function hideTopChromeRoot(root, hideTabs) {
+    if (
+      !root ||
+      (root.querySelector &&
+        root.querySelector('article[data-testid="tweet"], [data-testid="cellInnerDiv"]'))
+    ) {
+      return;
+    }
+    if (hideTabs) {
+      markRobinHide(root);
       return;
     }
     var tablist = root.querySelector(TOP_CHROME_TABLIST);
@@ -4141,6 +4439,7 @@
     unhideRobin(root);
     var node = tablist;
     while (node && node !== root) {
+      unhideRobin(node);
       var parent = node.parentElement;
       if (!parent) break;
       var sibs = parent.children;
@@ -4155,13 +4454,51 @@
     }
   }
 
-  function topChromeSettled() {
+  function hideStandaloneTablists() {
+    var scope = document.querySelector("main") || document;
+    var tablists = scope.querySelectorAll(TOP_CHROME_TABLIST);
+    for (var i = 0; i < tablists.length; i++) {
+      var tab = tablists[i];
+      if (tab.getAttribute("data-mt-robin-hide") === "1") continue;
+      if (
+        tab.closest &&
+        tab.closest('[data-mt-robin-hide="1"], [role="dialog"], [role="menu"], article[data-testid="tweet"]')
+      ) {
+        continue;
+      }
+      if (
+        tab.querySelector &&
+        tab.querySelector('article[data-testid="tweet"], [data-testid="cellInnerDiv"]')
+      ) {
+        continue;
+      }
+      var target = tab;
+      var p = tab.parentElement;
+      for (var depth = 0; p && p !== document.body && p.tagName !== "MAIN" && depth < 6; depth++) {
+        if (
+          p.querySelector &&
+          p.querySelector('article[data-testid="tweet"], [data-testid="cellInnerDiv"]')
+        ) {
+          break;
+        }
+        var st = window.getComputedStyle(p);
+        if (p.tagName === "HEADER" || st.position === "sticky" || st.position === "fixed") {
+          target = p;
+        }
+        p = p.parentElement;
+      }
+      markRobinHide(target);
+    }
+  }
+
+  function topChromeSettled(hideTabs) {
+    if (hideTabs === undefined) hideTabs = !!currentSettings().hidePageHeader;
     var roots = document.querySelectorAll(TOP_CHROME_ROOTS);
     if (!roots.length) return true;
     for (var i = 0; i < roots.length; i++) {
       var root = roots[i];
       if (root.querySelector && root.querySelector('article[data-testid="tweet"]')) continue;
-      if (rootContainsTablist(root)) {
+      if (!hideTabs && rootContainsTablist(root)) {
         if (root.getAttribute("data-mt-robin-hide") === "1") return false;
         var tablist = root.querySelector(TOP_CHROME_TABLIST);
         var node = tablist;
@@ -4172,7 +4509,12 @@
           for (var s = 0; s < sibs.length; s++) {
             var sib = sibs[s];
             if (sib === node) continue;
-            if (sib.getAttribute("data-mt-robin-hide") === "1") continue;
+            if (
+              sib.getAttribute("data-mt-robin-hide") === "1" ||
+              sib.getAttribute("data-mt-new-posts-hide") === "1"
+            ) {
+              continue;
+            }
             if (sib.contains && sib.contains(tablist)) continue;
             var r = sib.getBoundingClientRect();
             if (r.height > 8 && r.width > 8) return false;
@@ -4547,15 +4889,14 @@
       var composerOk =
         !composer ||
         (composer.closest && composer.closest("[data-mt-robin-hide]"));
-      if (topChromeSettled() && composerOk) {
+      if (topChromeSettled(hideTabs) && composerOk) {
         if (!hideTabs) {
           hideInlineHomeComposer(col);
           offsetTimelineBelowTabs();
           return;
         }
-        var tablistQuick = col && col.querySelector(
-          '[data-testid="ScrollSnap-List"], [data-testid="ScrollSnap-SwipeableList"], [role="tablist"]'
-        );
+        var tabScope = col || document.querySelector("main") || document;
+        var tablistQuick = tabScope.querySelector(TOP_CHROME_TABLIST);
         var tabsOk =
           !tablistQuick || tablistQuick.getAttribute("data-mt-robin-hide") === "1" ||
           (tablistQuick.closest && tablistQuick.closest("[data-mt-robin-hide]"));
@@ -4567,15 +4908,24 @@
     }
 
     // Avatar / logo / Subscribe. Skip while Latest still needs that control.
-    // Do not blank a container that holds the category tab strip.
+    // Do not blank a container that holds the category tab strip when Show Topics Tab is on.
     if (!deferFeedChrome) {
       var chromeRoots = document.querySelectorAll(TOP_CHROME_ROOTS);
       for (var cr = 0; cr < chromeRoots.length; cr++) {
-        hideTopChromeRoot(chromeRoots[cr]);
+        hideTopChromeRoot(chromeRoots[cr], hideTabs);
       }
     }
 
-    if (!col) return;
+    if (!col) {
+      if (hideTabs && !deferFeedChrome) {
+        hideStandaloneTablists();
+        clearTimelineTabPad();
+      } else if (!hideTabs && !deferFeedChrome) {
+        offsetTimelineBelowTabs();
+      }
+      if (!deferFeedChrome) chromePassHref = location.href;
+      return;
+    }
 
     var kids = col.children;
     for (var ci = 0; ci < Math.min(kids.length, 3); ci++) {
@@ -4583,7 +4933,7 @@
       setImportant(kids[ci], "width", "100%");
     }
 
-    // Category / Following tabs: only when "Show Feed Tab" is off.
+    // Category / Following tabs: only when "Show Topics Tab" is off.
     if (hideTabs) {
       for (var ti = 0; ti < Math.min(kids.length, 8); ti++) {
         var block = kids[ti];
@@ -4618,23 +4968,31 @@
       if (!deferFeedChrome) {
         // Walk up from the tablist only. querySelectorAll("div") + getComputedStyle
         // on the whole column was the multi-second hitch deep in the feed.
-        var tablist = col.querySelector(
-          '[data-testid="ScrollSnap-List"], [data-testid="ScrollSnap-SwipeableList"], [role="tablist"]'
-        );
+        var tablist = col.querySelector(TOP_CHROME_TABLIST);
         var el = tablist;
+        var hidAncestor = false;
         for (var depth = 0; el && el !== col && depth < 8; depth++) {
           if (el.getAttribute("data-mt-robin-hide") === "1") {
+            hidAncestor = true;
             el = el.parentElement;
             continue;
           }
           var st = window.getComputedStyle(el);
           if (
             (st.position === "sticky" || st.position === "fixed") &&
-            !el.querySelector('article[data-testid="tweet"]')
+            !el.querySelector('article[data-testid="tweet"], [data-testid="cellInnerDiv"]')
           ) {
             markRobinHide(el);
+            hidAncestor = true;
           }
           el = el.parentElement;
+        }
+        if (
+          tablist &&
+          !hidAncestor &&
+          !(tablist.querySelector && tablist.querySelector('article[data-testid="tweet"], [data-testid="cellInnerDiv"]'))
+        ) {
+          markRobinHide(tablist);
         }
       }
     } else {
@@ -5070,41 +5428,280 @@
    * discovery must ignore visibility and clickNewPostsControl briefly clears
    * robin hides + data-mt-reveal-feed-chrome for the click.
    */
+  var NEW_POSTS_CONTROL_SELECTOR =
+    '[role="button"], button, a[role="link"], div[role="button"], [data-testid="pillLabel"], [role="status"], [aria-live]';
+  var NEW_POSTS_CLICKABLE_SELECTOR =
+    '[role="button"], button, a[role="link"], div[role="button"], [data-testid="pillLabel"]';
+  var NEW_POSTS_FORBIDDEN_DESCENDANT =
+    'article, [role="article"], [data-testid="tweet"], [data-testid="cellInnerDiv"], [role="tablist"], [data-testid="ScrollSnap-List"], main, header, nav, [data-testid="primaryColumn"], [data-testid="tweetTextarea_0"]';
+
+  function normalizeNewPostsText(s) {
+    if (!s || typeof s !== "string") return "";
+    return s.replace(/\s+/g, " ").trim().toLowerCase();
+  }
+
   function newPostsLabelMatch(label) {
-    if (!label || label.length > 64) return false;
+    if (!label || label.length > 96) return false;
+    if (
+      label.indexOf("filtered") !== -1 ||
+      label.indexOf("repl") !== -1 ||
+      label.indexOf("spam") !== -1 ||
+      label.indexOf("thread") !== -1 ||
+      label.indexOf("compose") !== -1 ||
+      label.indexOf("promoted") !== -1
+    ) {
+      return false;
+    }
     return (
-      /^show\s+\d+\s+posts?$/.test(label) ||
-      /^show\s+new\s+posts?$/.test(label) ||
-      /^show\s+\d+\s+post/.test(label) ||
-      /^(see )?new posts?$/.test(label) ||
+      /^show\s+[\d,.km+]+\s+(?:new\s+)?(?:posts?|tweets?)$/.test(label) ||
+      /^(?:show|see|view)\s+new\s+(?:posts?|tweets?)$/.test(label) ||
+      /^[\d,.km+]+\s+new\s+(?:posts?|tweets?)$/.test(label) ||
+      /^(?:show\s+)?[\d,.km+]+\s+posts?\s+available/.test(label) ||
+      /^new\s+(?:posts|tweets)$/.test(label) ||
       label.indexOf("new posts") !== -1 ||
+      label.indexOf("new tweets") !== -1 ||
       label.indexOf("新しいポスト") !== -1 ||
       label.indexOf("新しいツイート") !== -1 ||
-      /^ポストを\d+件表示$/.test(label)
+      /^ポストを[\d,]+件表示$/.test(label) ||
+      /^[\d,]+件の新しいポスト/.test(label) ||
+      label.indexOf("新帖子") !== -1 ||
+      label.indexOf("新貼文") !== -1 ||
+      /^顯示\s*[\d,]+\s*則(?:新)?貼文$/.test(label) ||
+      /^显示\s*[\d,]+\s*条(?:新)?帖子$/.test(label)
     );
+  }
+
+  function isExcludedFromNewPosts(el) {
+    if (!el || el.nodeType !== 1) return true;
+    if (el.getAttribute) {
+      var role = el.getAttribute("role");
+      if (role === "tab" || role === "tablist" || role === "article") return true;
+      var tid = el.getAttribute("data-testid") || "";
+      if (
+        tid === "SideNav_NewTweet_Button" ||
+        tid === "FloatingActionButton_compose" ||
+        tid === "tweet" ||
+        tid === "tweetText" ||
+        tid === "cellInnerDiv"
+      ) {
+        return true;
+      }
+      var href = el.getAttribute("href") || "";
+      if (href.indexOf("/compose") !== -1 || href.indexOf("/status/") !== -1) {
+        return true;
+      }
+    }
+    if (el.closest) {
+      if (
+        el.closest(
+          'article, [role="article"], [data-testid="tweet"], [data-testid="tweetText"], [data-testid="card.wrapper"], #robin-all-filtered-banner, #robin-filter-toast, #robin-caught-up-marker, .robin-inline-fc'
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function elementMatchesNewPosts(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.getAttribute && el.getAttribute("data-testid") === "pillLabel") {
+      return true;
+    }
+    var aria = el.getAttribute
+      ? normalizeNewPostsText(el.getAttribute("aria-label") || "")
+      : "";
+    if (aria && newPostsLabelMatch(aria)) return true;
+    var text = normalizeNewPostsText(el.textContent || "");
+    if (text && newPostsLabelMatch(text)) return true;
+    return false;
+  }
+
+  function hasUnrelatedInteractiveChildren(container, ctrl) {
+    if (!container || !container.querySelectorAll) return false;
+    var items = container.querySelectorAll('a, button, [role="button"]');
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      if (item === ctrl) continue;
+      if (ctrl && ctrl.contains && ctrl.contains(item)) continue;
+      if (item.contains && item.contains(ctrl)) continue;
+      return true;
+    }
+    return false;
+  }
+
+  function isOverlayPositioned(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.getAttribute) {
+      var role = el.getAttribute("role");
+      if (role === "status" || role === "alert") return true;
+      if (el.getAttribute("aria-live")) return true;
+    }
+    var st = null;
+    try {
+      st = window.getComputedStyle(el);
+    } catch (eSt) {}
+    if (st) {
+      if (
+        st.position === "fixed" ||
+        st.position === "sticky" ||
+        st.position === "absolute"
+      ) {
+        return true;
+      }
+      if (st.pointerEvents === "none") return true;
+    }
+    return false;
+  }
+
+  function resolveNewPostsHideTarget(el) {
+    if (!el || isExcludedFromNewPosts(el)) return null;
+    if (el.querySelector && el.querySelector(NEW_POSTS_FORBIDDEN_DESCENDANT)) {
+      return null;
+    }
+
+    // Promote pillLabel to its enclosing clickable button when present.
+    var ctrl = el;
+    if (ctrl.getAttribute && ctrl.getAttribute("data-testid") === "pillLabel") {
+      var btn = ctrl.closest && ctrl.closest('[role="button"], button');
+      if (
+        btn &&
+        !isExcludedFromNewPosts(btn) &&
+        !(btn.querySelector && btn.querySelector(NEW_POSTS_FORBIDDEN_DESCENDANT))
+      ) {
+        ctrl = btn;
+      }
+    }
+
+    // Never hide a virtualized cellInnerDiv; only hide positioned overlays inside one.
+    var hostCell = ctrl.closest && ctrl.closest('[data-testid="cellInnerDiv"]');
+    if (hostCell) {
+      var inCellTarget = null;
+      var cur = ctrl;
+      var ctrlTextInCell = normalizeNewPostsText(ctrl.textContent || "");
+      for (var d = 0; d < 6 && cur && cur !== hostCell; d++) {
+        if (cur !== ctrl) {
+          if (
+            isExcludedFromNewPosts(cur) ||
+            (cur.querySelector && cur.querySelector(NEW_POSTS_FORBIDDEN_DESCENDANT))
+          ) {
+            break;
+          }
+          var ct = boundedText(cur, 120) || normalizeNewPostsText(cur.textContent || "");
+          if (ct && ct !== ctrlTextInCell && !newPostsLabelMatch(ct)) break;
+          if (hasUnrelatedInteractiveChildren(cur, ctrl)) break;
+        }
+        var cs = null;
+        try {
+          cs = window.getComputedStyle(cur);
+        } catch (eCs) {}
+        if (
+          cs &&
+          (cs.position === "fixed" ||
+            cs.position === "sticky" ||
+            cs.position === "absolute")
+        ) {
+          inCellTarget = cur;
+        }
+        cur = cur.parentElement;
+      }
+      return inCellTarget;
+    }
+
+    var target = ctrl;
+    var ctrlText = normalizeNewPostsText(ctrl.textContent || "");
+    var p = ctrl.parentElement;
+    for (var depth = 0; depth < 6 && p && p !== document.body && p !== document.documentElement; depth++) {
+      var tag = (p.tagName || "").toUpperCase();
+      if (tag === "MAIN" || tag === "HEADER" || tag === "NAV") break;
+      if (p.getAttribute && p.getAttribute("data-testid") === "primaryColumn") break;
+      if (isExcludedFromNewPosts(p)) break;
+      if (p.querySelector && p.querySelector(NEW_POSTS_FORBIDDEN_DESCENDANT)) break;
+      var pt = boundedText(p, 120) || normalizeNewPostsText(p.textContent || "");
+      if (pt && pt !== ctrlText && !newPostsLabelMatch(pt)) break;
+      if (hasUnrelatedInteractiveChildren(p, ctrl)) break;
+      var overlay = isOverlayPositioned(p);
+      if (overlay) {
+        target = p;
+      }
+      if (!overlay && (!p.children || p.children.length > 1)) break;
+      p = p.parentElement;
+    }
+    return target;
+  }
+
+  function stillValidNewPostsHideTarget(node) {
+    if (!node || node.isConnected === false) return false;
+    if (isExcludedFromNewPosts(node)) return false;
+    if (node.querySelector && node.querySelector(NEW_POSTS_FORBIDDEN_DESCENDANT)) {
+      return false;
+    }
+    var ctrl = null;
+    if (elementMatchesNewPosts(node)) {
+      ctrl = node;
+    } else if (node.querySelectorAll) {
+      var cands = node.querySelectorAll(NEW_POSTS_CLICKABLE_SELECTOR);
+      for (var i = 0; i < cands.length; i++) {
+        if (!isExcludedFromNewPosts(cands[i]) && elementMatchesNewPosts(cands[i])) {
+          ctrl = cands[i];
+          break;
+        }
+      }
+    }
+    if (!ctrl) return false;
+    var ctrlText = normalizeNewPostsText(ctrl.textContent || "");
+    var nt = boundedText(node, 120) || normalizeNewPostsText(node.textContent || "");
+    if (nt && nt !== ctrlText && !newPostsLabelMatch(nt)) return false;
+    if (hasUnrelatedInteractiveChildren(node, ctrl)) return false;
+    return true;
+  }
+
+  /**
+   * Hide X's floating "Show N posts" / "See new posts" popup reminders so they
+   * never overlay feed text while reading. Unhides any previously marked node
+   * if React recycles it for unrelated content.
+   */
+  function hideNewPostsPopups() {
+    var existing = document.querySelectorAll('[data-mt-new-posts-hide="1"]');
+    for (var ei = 0; ei < existing.length; ei++) {
+      if (!stillValidNewPostsHideTarget(existing[ei])) {
+        unmarkNewPostsHide(existing[ei]);
+      }
+    }
+
+    var nodes = document.querySelectorAll(NEW_POSTS_CONTROL_SELECTOR);
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (isExcludedFromNewPosts(el)) continue;
+      if (
+        el.getAttribute("data-mt-new-posts-hide") === "1" ||
+        (el.closest && el.closest('[data-mt-new-posts-hide="1"]'))
+      ) {
+        continue;
+      }
+      if (!elementMatchesNewPosts(el)) continue;
+      var target = resolveNewPostsHideTarget(el);
+      if (target) markNewPostsHide(target);
+    }
   }
 
   function findNewPostsControl() {
     if (!isHomePath()) return null;
-    var nodes = document.querySelectorAll(
-      '[role="button"], button, a[role="link"], div[role="button"]'
-    );
+    var nodes = document.querySelectorAll(NEW_POSTS_CLICKABLE_SELECTOR);
     var hidden = null;
     for (var i = 0; i < nodes.length; i++) {
       var el = nodes[i];
-      var label = (
-        el.getAttribute("aria-label") ||
-        el.textContent ||
-        ""
-      )
-        .replace(/\s+/g, " ")
-        .trim()
-        .toLowerCase();
-      if (!newPostsLabelMatch(label)) continue;
-      var r = el.getBoundingClientRect();
+      if (isExcludedFromNewPosts(el)) continue;
+      if (!elementMatchesNewPosts(el)) continue;
+      var clickable = el;
+      if (el.getAttribute && el.getAttribute("data-testid") === "pillLabel") {
+        var btn = el.closest && el.closest('[role="button"], button');
+        if (btn && !isExcludedFromNewPosts(btn)) clickable = btn;
+      }
+      var r = clickable.getBoundingClientRect();
       var visible = r.width >= 8 && r.height >= 8 && r.bottom > 0 && r.top < window.innerHeight;
-      if (visible) return el;
-      if (!hidden) hidden = el;
+      if (visible) return clickable;
+      if (!hidden) hidden = clickable;
     }
     return hidden;
   }
@@ -5113,15 +5710,19 @@
     var restored = [];
     var p = el;
     for (var i = 0; i < 16 && p && p !== document.documentElement; i++) {
-      if (p.getAttribute && p.getAttribute("data-mt-robin-hide")) {
+      var hasRobin = !!(p.getAttribute && p.getAttribute("data-mt-robin-hide"));
+      var hasNewPosts = !!(p.getAttribute && p.getAttribute("data-mt-new-posts-hide"));
+      if (hasRobin || hasNewPosts) {
         restored.push({
           el: p,
-          robinHide: true,
+          robinHide: hasRobin,
+          newPostsHide: hasNewPosts,
           display: p.style.getPropertyValue("display"),
           priority: p.style.getPropertyPriority("display"),
         });
         p.style.removeProperty("display");
-        p.removeAttribute("data-mt-robin-hide");
+        if (hasRobin) p.removeAttribute("data-mt-robin-hide");
+        if (hasNewPosts) p.removeAttribute("data-mt-new-posts-hide");
       }
       p = p.parentElement;
     }
@@ -5133,6 +5734,11 @@
       var item = restored[i];
       if (item.robinHide) {
         item.el.setAttribute("data-mt-robin-hide", "1");
+      }
+      if (item.newPostsHide) {
+        item.el.setAttribute("data-mt-new-posts-hide", "1");
+      }
+      if (item.robinHide || item.newPostsHide) {
         item.el.style.setProperty("display", "none", "important");
       }
     }
@@ -5204,7 +5810,9 @@
     if (now - lastNewPostsClick < 2500) return;
     var el = findNewPostsControl();
     if (!el) return;
-    if (clickNewPostsControl(el)) lastNewPostsClick = now;
+    var prevClick = lastNewPostsClick;
+    lastNewPostsClick = now;
+    if (!clickNewPostsControl(el)) lastNewPostsClick = prevClick;
   }
 
   window.__ROBIN_SOFT_REFRESH_FEED__ = function () {
@@ -5381,6 +5989,7 @@
     hidePageHeaderFallback();
     hideComposeButtonFallback();
     hideOpenAppNags();
+    hideNewPostsPopups();
     applyFontScale();
     var root = document.documentElement;
     if (root) root.setAttribute("data-mt-boot-ready", "1");
@@ -6479,9 +7088,12 @@
     if (
       n.id === "robin-caught-up-marker" ||
       n.id === "robin-all-filtered-banner" ||
+      n.id === "robin-filter-toast" ||
       (n.classList &&
         (n.classList.contains("robin-caught-up-marker") ||
-          n.classList.contains("robin-all-filtered-banner")))
+          n.classList.contains("robin-all-filtered-banner") ||
+          n.classList.contains("robin-filter-toast"))) ||
+      (n.closest && n.closest("#robin-filter-toast"))
     ) {
       return;
     }
@@ -6619,8 +7231,9 @@
       // Check keyword patterns across tweet text, author name/handle, link/article cards, and social context
       if (patterns.length) {
         var kwBlob = cellKeywordBlob(cell, textNodes);
-        if (kwBlob && textHitsKeyword(kwBlob, patterns)) {
-          markKeywordHide(cell);
+        var matchedKw = kwBlob ? findMatchedKeyword(kwBlob, patterns) : "";
+        if (matchedKw) {
+          markKeywordHide(cell, matchedKw);
         } else {
           unmarkKeywordHide(cell);
         }
@@ -6641,9 +7254,11 @@
         } else {
           var hasAllowedLang = false;
           var foundAnyLang = false;
+          var firstLang = "";
           for (var ti = 0; ti < langNodes.length; ti++) {
             var l = nodeDetectedLanguage(langNodes[ti]);
             if (l) {
+              if (!firstLang) firstLang = l;
               foundAnyLang = true;
               if (allowedSet[l]) {
                 hasAllowedLang = true;
@@ -6654,7 +7269,7 @@
           if (!foundAnyLang || hasAllowedLang) {
             unmarkLanguageHide(cell);
           } else {
-            markLanguageHide(cell);
+            markLanguageHide(cell, firstLang);
           }
         }
       } else {
@@ -6700,6 +7315,7 @@
       }
       hidePageHeaderFallback();
       hideComposeButtonFallback();
+      hideNewPostsPopups();
       if (bootRevealed) {
         trackViewedPosts();
         updateCaughtUpMarker();
@@ -6743,6 +7359,7 @@
       hidePageHeaderFallback();
       hideComposeButtonFallback();
       hideOpenAppNags();
+      hideNewPostsPopups();
     }
 
     if (bootRevealed) autoClickNewPostsPill();
@@ -6848,7 +7465,10 @@
     }
   }
 
-  document.addEventListener("click", onUserTabClick, true);
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("click", onUserTabClick, true);
+    document.addEventListener("click", onReadMoreClick, true);
+  }
 
   var scheduled = false;
   var observer = new MutationObserver(function (records) {
@@ -7308,11 +7928,9 @@
       var tabsStay = !currentSettings().hidePageHeader && rootContainsTablist(bar);
       if (!tabsStay) return false;
     }
-    // When Show Feed Tab is on, category tabs stay visible — that is fine.
+    // When Show Topics Tab is on, category tabs stay visible — that is fine.
     if (!currentSettings().hidePageHeader) return true;
-    var tablist = document.querySelector(
-      "div[data-testid='ScrollSnap-List'][role='tablist']"
-    );
+    var tablist = document.querySelector(TOP_CHROME_TABLIST);
     if (tablist && tablist.offsetHeight > 0) return false;
     return true;
   }

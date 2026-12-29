@@ -45,7 +45,7 @@ The mock-DOM suites run in under 1 second and catch regressions in our rules and
 1. Launches Robin on a booted iOS simulator or Android emulator (logged into the test account).
 2. Inspects the live DOM for:
    - Hidden X logo, Subscribe button, and Compose FAB.
-   - Visible `[role="tablist"]` when "Show Feed Tab" is on.
+   - Visible `[role="tablist"]` when "Show Topics Tab" is on.
    - Visible tweets (`article[data-testid="tweet"]`).
    - `data-mt-defer-feed-chrome` cleared after boot.
 3. When a selector drifts, updates `filter-core.{css,js}` (both iOS and Android), adds a regression case to `scripts/test-chrome-hiding.cjs`, verifies visually via screenshot, and runs `node scripts/xfilter-watchdog.cjs --auto-deploy`.
